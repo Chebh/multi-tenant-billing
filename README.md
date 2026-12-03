@@ -23,7 +23,7 @@ must send the same value in `X-Tenant-ID`. Tenant provisioning requires the `bil
 Tenant-owned JPA entities use Hibernate's tenant discriminator, and tenant context is cleared after
 each request. Do not expose the shared signing key to tenant clients.
 Requests may supply `X-Request-ID`; valid IDs are echoed and added to MDC for logs, while invalid
-values are replaced with a generated UUID.
+values are replaced with a generated UUID. Console logs include both tenant and correlation IDs.
 
 OpenAPI 3 is served at `/v3/api-docs`; Swagger UI is available at `/swagger-ui/index.html` and
 requires an authenticated token.
