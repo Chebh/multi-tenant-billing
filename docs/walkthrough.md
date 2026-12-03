@@ -96,3 +96,92 @@ The receiver logs accepted event names and responds with 204; invalid or stale s
 The timestamp check limits replay age but does not deduplicate events within that window; a real
 consumer must implement durable deduplication. Dunning retries occur later, not immediately.
 Do not use the test token helper or example receiver for production data.
+
+## Bash
+
+With `JWT_SECRET`, `JWT_ISSUER` and `JWT_AUDIENCE` set as when starting the application, and
+`curl`, `jq`, and OpenSSL installed:
+
+```bash
+b64url() {
+  openssl base64 -A | tr '+/' '-_' | tr -d '='
+}
+
+new_local_token() {
+  local scope="$1" tenant_id="$2" header payload token_input secret_hex signature
+  header=$(printf '%s' '{"alg":"HS256","typ":"JWT"}' | b64url)
+  payload=$(jq -cn \
+    --arg iss "$JWT_ISSUER" --arg aud "$JWT_AUDIENCE" \
+    --arg scope "$scope" --arg tenant "$tenant_id" \
+    --argjson exp "$(( $(date +%s) + 1800 ))" \
+    '{sub:"walkthrough",iss:$iss,aud:$aud,exp:$exp,scope:$scope}
+     + (if $tenant == "" then {} else {tenant_id:$tenant} end)')
+  payload=$(printf '%s' "$payload" | b64url)
+  token_input="$header.$payload"
+  secret_hex=$(printf '%s' "$JWT_SECRET" | base64 --decode | od -An -vtx1 | tr -d ' \n')
+  signature=$(printf '%s' "$token_input" |
+    openssl dgst -sha256 -mac HMAC -macopt "hexkey:$secret_hex" -binary | b64url)
+  printf '%s.%s' "$token_input" "$signature"
+}
+
+api() {
+  local method="$1" path="$2" body="${3:-}"
+  local args=(-fsS -X "$method" "http://localhost:8080$path"
+    -H "Authorization: Bearer $AUTH_TOKEN")
+  if [[ -n "${TENANT_ID:-}" ]]; then
+    args+=(-H "X-Tenant-ID: $TENANT_ID")
+  fi
+  if [[ -n "$body" ]]; then
+    args+=(-H 'Content-Type: application/json' --data "$body")
+  fi
+  curl "${args[@]}"
+}
+
+suffix=$(openssl rand -hex 4)
+AUTH_TOKEN=$(new_local_token 'billing:admin' '')
+tenant_body=$(jq -cn --arg slug "walkthrough-$suffix" \
+  '{name:"Walkthrough",slug:$slug,timezone:"UTC",currency:"USD"}')
+tenant=$(api POST '/api/v1/tenants' "$tenant_body")
+TENANT_ID=$(printf '%s' "$tenant" | jq -r '.id')
+AUTH_TOKEN=$(new_local_token 'billing:tenant' "$TENANT_ID")
+
+# Set this to a public HTTPS endpoint you control.
+receiver_url='https://your-public-receiver.example/webhook'
+webhook_body=$(jq -cn --arg url "$receiver_url" \
+  '{url:$url,events:["DUNNING_STARTED"],maxAttempts:8}')
+webhook=$(api POST '/api/v1/webhooks' "$webhook_body")
+printf 'Receiver signing secret: %s\n' "$(printf '%s' "$webhook" | jq -r '.signingSecret')"
+read -r -p 'Configure the receiver, then press Enter '
+
+plan_body=$(jq -cn --arg code "SEATS-${suffix^^}" \
+  '{name:"Seats",code:$code,pricingModel:"PER_SEAT",billingInterval:"MONTHLY",
+    amountMinor:2500,currency:"USD",trialDays:0}')
+plan=$(api POST '/api/v1/plans' "$plan_body")
+plan_id=$(printf '%s' "$plan" | jq -r '.id')
+subscription_body=$(jq -cn --arg plan_id "$plan_id" \
+  '{planId:$plan_id,quantity:2,trialDays:0,taxPercentage:0}')
+subscription=$(api POST '/api/v1/subscriptions' "$subscription_body")
+subscription_id=$(printf '%s' "$subscription" | jq -r '.id')
+invoice_id=$(printf '%s' "$subscription" | jq -r '.invoiceId')
+quantity_body='{"quantity":3,"immediateProration":false}'
+changed=$(api PATCH "/api/v1/subscriptions/$subscription_id/quantity" "$quantity_body")
+payment=$(api POST "/api/v1/invoices/$invoice_id/payment-attempts" '{"succeed":false}')
+invoice=$(api GET "/api/v1/invoices/$invoice_id")
+current=$(api GET "/api/v1/subscriptions/$subscription_id")
+printf 'quantity=%s payment=%s invoice=%s subscription=%s\n' \
+  "$(printf '%s' "$changed" | jq -r '.quantity')" \
+  "$(printf '%s' "$payment" | jq -r '.status')" \
+  "$(printf '%s' "$invoice" | jq -r '.status')" \
+  "$(printf '%s' "$current" | jq -r '.status')"
+```
+
+The expected values are `3`, `FAILED`, `PAST_DUE`, and `PAST_DUE`. The failure starts dunning
+and enqueues `dunning.started`. The webhook worker runs every five minutes by default. After it
+runs, inspect `GET /api/v1/webhooks/deliveries` with the same tenant headers and verify that the
+receiver accepted the signed `dunning.started` event. Start the receiver in another Bash terminal
+after registration and before continuing:
+
+```bash
+export WEBHOOK_SIGNING_SECRET='<signing secret shown above>'
+node examples/webhook-receiver.js
+```

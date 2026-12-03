@@ -8,7 +8,7 @@ For a complete simulated billing flow, see the [walkthrough](docs/walkthrough.md
 ## PostgreSQL
 
 The application uses Java 25, Spring Boot 4.2.0 and Flyway 12.11.0 (managed by Spring Boot).
-Docker Compose runs PostgreSQL 17; integration tests use PostgreSQL 16 via Testcontainers.
+Docker Compose and integration tests both use PostgreSQL 16 (`postgres:16-alpine`).
 From PowerShell, set a local development password and start the database:
 
 ```powershell
@@ -21,6 +21,20 @@ $env:WEBHOOK_ENCRYPTION_KEY = '<base64-encoded random 32-byte key>'
 docker compose up -d
 docker compose ps
 .\gradlew.bat bootRun
+```
+
+For Bash:
+
+```bash
+export POSTGRES_PASSWORD='choose-a-local-password'
+export DATABASE_PASSWORD="$POSTGRES_PASSWORD"
+export JWT_SECRET='<base64-encoded random key of at least 32 bytes>'
+export JWT_ISSUER='https://your-identity-provider/'
+export JWT_AUDIENCE='multi-tenant-billing'
+export WEBHOOK_ENCRYPTION_KEY='<base64-encoded random 32-byte key>'
+docker compose up -d
+docker compose ps
+./gradlew bootRun
 ```
 
 The API uses stateless HS256 JWTs. Configure the signing key, issuer, and audience before starting
@@ -92,6 +106,7 @@ secret management.
 enabled to exercise migrations, API billing flows, tenant isolation, concurrent idempotent requests,
 renewal locking, webhook outbox dispatch, and usage invoicing. CI runs both unit and PostgreSQL
 integration tests on pushes and pull requests.
+For Bash, run `JAVA_TOOL_OPTIONS='-Dbilling.integration=true' ./gradlew test --no-daemon`.
 
 Flyway owns schema changes: add a new versioned SQL file under `src/main/resources/db/migration`
 instead of editing an applied migration. Hibernate validates mappings rather than creating tables.
