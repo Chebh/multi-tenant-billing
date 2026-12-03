@@ -111,17 +111,25 @@ class BillingApplicationTests {
 		assertEquals(1, jdbc.queryForObject(
 				"SELECT count(*) FROM flyway_schema_history WHERE version = '7' AND success",
 				Integer.class));
-		assertEquals(10, jdbc.queryForObject(
+		assertEquals(1, jdbc.queryForObject(
+				"SELECT count(*) FROM flyway_schema_history WHERE version = '8' AND success",
+				Integer.class));
+		assertEquals(1, jdbc.queryForObject(
+				"SELECT count(*) FROM flyway_schema_history WHERE version = '9' AND success",
+				Integer.class));
+		assertEquals(11, jdbc.queryForObject(
 				"SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() "
 						+ "AND table_name IN ('tenants', 'plans', 'subscriptions', 'subscription_items', "
 						+ "'invoices', 'invoice_lines', 'payment_attempts', 'webhook_endpoints', "
-						+ "'webhook_deliveries', 'audit_logs')",
+						+ "'webhook_deliveries', 'audit_logs', 'idempotency_records')",
 				Integer.class));
-		assertEquals(9, jdbc.queryForObject(
+		assertEquals(11, jdbc.queryForObject(
 				"SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() "
 						+ "AND ((table_name = 'tenants' AND column_name IN ('slug', 'timezone', 'currency')) "
 						+ "OR (table_name = 'plans' AND column_name IN "
-						+ "('code', 'description', 'trial_days', 'active', 'version', 'deleted')))",
+						+ "('code', 'description', 'trial_days', 'active', 'version', 'deleted')) "
+						+ "OR (table_name = 'subscriptions' AND column_name = 'pending_proration_minor') "
+						+ "OR (table_name = 'idempotency_records' AND column_name = 'related_resource_id'))",
 				Integer.class));
 	}
 
