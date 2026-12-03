@@ -13,4 +13,7 @@ public interface SubscriptionRepository extends JpaRepository<Subscription, UUID
 
 	List<Subscription> findAllByStatusAndCurrentPeriodEndLessThanEqual(
 			SubscriptionStatus status, OffsetDateTime dueAt);
+
+	List<Subscription> findAllByStatusAndTrialEndsAtBetweenAndTrialReminderSentAtIsNull(
+			SubscriptionStatus status, OffsetDateTime start, OffsetDateTime end);
 }

@@ -8,6 +8,7 @@ import com.chebh.billing.shared.security.TenantContext;
 import com.chebh.billing.tenant.domain.Tenant;
 import com.chebh.billing.tenant.domain.TenantStatus;
 import com.chebh.billing.tenant.repository.TenantRepository;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 
 @Component
 public class RenewalJob {
@@ -21,6 +22,7 @@ public class RenewalJob {
 	}
 
 	@Scheduled(cron = "${billing.renewal.cron:0 */15 * * * *}")
+	@SchedulerLock(name = "subscriptionRenewalJob", lockAtMostFor = "PT14M")
 	public void processRenewals() {
 		for (Tenant tenant : tenantRepository.findAllByStatus(TenantStatus.ACTIVE)) {
 			try {

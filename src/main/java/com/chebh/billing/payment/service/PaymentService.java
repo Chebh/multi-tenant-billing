@@ -20,6 +20,8 @@ import com.chebh.billing.shared.exception.ResourceNotFoundException;
 import com.chebh.billing.subscription.domain.Subscription;
 import com.chebh.billing.subscription.domain.SubscriptionStatus;
 import com.chebh.billing.subscription.repository.SubscriptionRepository;
+import com.chebh.billing.webhook.domain.WebhookEventType;
+import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
 @Service
 public class PaymentService {
@@ -28,13 +30,18 @@ public class PaymentService {
 	private final PaymentAttemptRepository attemptRepository;
 	private final SubscriptionRepository subscriptionRepository;
 	private final PaymentSimulator paymentSimulator;
+	private final WebhookEventPublisher webhookEventPublisher;
+	private final IdempotencyService idempotencyService;
 
 	public PaymentService(InvoiceRepository invoiceRepository, PaymentAttemptRepository attemptRepository,
-			SubscriptionRepository subscriptionRepository, PaymentSimulator paymentSimulator) {
+			SubscriptionRepository subscriptionRepository, PaymentSimulator paymentSimulator,
+			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService) {
 		this.invoiceRepository = invoiceRepository;
 		this.attemptRepository = attemptRepository;
 		this.subscriptionRepository = subscriptionRepository;
 		this.paymentSimulator = paymentSimulator;
+		this.webhookEventPublisher = webhookEventPublisher;
+		this.idempotencyService = idempotencyService;
 	}
 
 	@Transactional
@@ -58,10 +65,40 @@ public class PaymentService {
 		if (status == PaymentStatus.SUCCEEDED) {
 			invoice.markPaid(now);
 			applySuccessfulPayment(invoice);
+			webhookEventPublisher.enqueue(WebhookEventType.INVOICE_PAID,
+					"{\"invoice_id\":\"" + invoice.getId() + "\"}");
 		} else {
 			invoice.markPastDue();
 			applyFailedPayment(invoice);
+			webhookEventPublisher.enqueue(WebhookEventType.INVOICE_PAYMENT_FAILED,
+					"{\"invoice_id\":\"" + invoice.getId() + "\"}");
+			if (attemptRepository.countByInvoiceId(invoice.getId()) == 1) {
+				webhookEventPublisher.enqueue(WebhookEventType.DUNNING_STARTED,
+						"{\"invoice_id\":\"" + invoice.getId() + "\"}");
+			}
 		}
+		return attempt;
+	}
+
+	@Transactional
+	public PaymentAttempt simulatePayment(UUID invoiceId, boolean succeed, String idempotencyKey) {
+		if (idempotencyKey == null || idempotencyKey.isBlank()) {
+			return simulatePayment(invoiceId, succeed);
+		}
+		String key = idempotencyKey.trim();
+		if (key.length() > 255) {
+			throw new com.chebh.billing.shared.exception.BusinessException(
+					ErrorCode.VALIDATION_ERROR, "Idempotency-Key must be 255 characters or fewer");
+		}
+		String operation = "payment_attempt";
+		String request = invoiceId + ":" + succeed;
+		var existingId = idempotencyService.reserveOrLoad(key, operation, request);
+		if (existingId.isPresent()) {
+			return attemptRepository.findById(existingId.get())
+					.orElseThrow(() -> new IllegalStateException("Idempotency record references a missing attempt"));
+		}
+		PaymentAttempt attempt = simulatePayment(invoiceId, succeed);
+		idempotencyService.complete(key, operation, attempt.getId());
 		return attempt;
 	}
 

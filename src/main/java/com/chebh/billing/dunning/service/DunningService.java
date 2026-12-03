@@ -17,6 +17,8 @@ import com.chebh.billing.payment.service.PaymentService;
 import com.chebh.billing.subscription.domain.Subscription;
 import com.chebh.billing.subscription.domain.SubscriptionStatus;
 import com.chebh.billing.subscription.repository.SubscriptionRepository;
+import com.chebh.billing.webhook.domain.WebhookEventType;
+import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
 @Service
 public class DunningService {
@@ -28,15 +30,18 @@ public class DunningService {
 	private final PaymentAttemptRepository attemptRepository;
 	private final SubscriptionRepository subscriptionRepository;
 	private final PaymentService paymentService;
+	private final WebhookEventPublisher webhookEventPublisher;
 
 	public DunningService(InvoiceRepository invoiceRepository,
 			PaymentAttemptRepository attemptRepository,
 			SubscriptionRepository subscriptionRepository,
-			PaymentService paymentService) {
+			PaymentService paymentService,
+			WebhookEventPublisher webhookEventPublisher) {
 		this.invoiceRepository = invoiceRepository;
 		this.attemptRepository = attemptRepository;
 		this.subscriptionRepository = subscriptionRepository;
 		this.paymentService = paymentService;
+		this.webhookEventPublisher = webhookEventPublisher;
 	}
 
 	@Transactional
@@ -77,7 +82,12 @@ public class DunningService {
 			return;
 		}
 		subscriptionRepository.findById(invoice.getSubscriptionId())
-				.filter(subscription -> subscription.getStatus() != SubscriptionStatus.CANCELED)
-				.ifPresent(Subscription::markUnpaid);
+				.filter(subscription -> subscription.getStatus() != SubscriptionStatus.CANCELED
+						&& subscription.getStatus() != SubscriptionStatus.UNPAID)
+				.ifPresent(subscription -> {
+					subscription.markUnpaid();
+					webhookEventPublisher.enqueue(WebhookEventType.DUNNING_COMPLETED,
+							"{\"invoice_id\":\"" + invoice.getId() + "\"}");
+				});
 	}
 }

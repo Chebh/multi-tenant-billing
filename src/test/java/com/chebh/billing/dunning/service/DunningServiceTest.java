@@ -28,6 +28,7 @@ import com.chebh.billing.payment.service.PaymentService;
 import com.chebh.billing.subscription.domain.Subscription;
 import com.chebh.billing.subscription.domain.SubscriptionStatus;
 import com.chebh.billing.subscription.repository.SubscriptionRepository;
+import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
 class DunningServiceTest {
 
@@ -35,8 +36,9 @@ class DunningServiceTest {
 	private final PaymentAttemptRepository attemptRepository = mock(PaymentAttemptRepository.class);
 	private final SubscriptionRepository subscriptionRepository = mock(SubscriptionRepository.class);
 	private final PaymentService paymentService = mock(PaymentService.class);
+	private final WebhookEventPublisher webhookEventPublisher = mock(WebhookEventPublisher.class);
 	private final DunningService service = new DunningService(
-			invoiceRepository, attemptRepository, subscriptionRepository, paymentService);
+			invoiceRepository, attemptRepository, subscriptionRepository, paymentService, webhookEventPublisher);
 
 	@Test
 	void retriesOnceTheConfiguredDayIsReached() {

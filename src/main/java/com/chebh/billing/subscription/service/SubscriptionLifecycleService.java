@@ -16,16 +16,21 @@ import com.chebh.billing.subscription.domain.SubscriptionStatus;
 import com.chebh.billing.subscription.web.dto.CancelSubscriptionRequest;
 import com.chebh.billing.subscription.web.dto.SubscriptionResponse;
 import com.chebh.billing.tenant.service.TenantService;
+import com.chebh.billing.webhook.domain.WebhookEventType;
+import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
 @Service
 public class SubscriptionLifecycleService {
 
 	private final SubscriptionService subscriptionService;
 	private final TenantService tenantService;
+	private final WebhookEventPublisher webhookEventPublisher;
 
-	public SubscriptionLifecycleService(SubscriptionService subscriptionService, TenantService tenantService) {
+	public SubscriptionLifecycleService(SubscriptionService subscriptionService, TenantService tenantService,
+			WebhookEventPublisher webhookEventPublisher) {
 		this.subscriptionService = subscriptionService;
 		this.tenantService = tenantService;
+		this.webhookEventPublisher = webhookEventPublisher;
 	}
 
 	@Transactional
@@ -40,6 +45,9 @@ public class SubscriptionLifecycleService {
 		} else {
 			subscription.cancelImmediately(OffsetDateTime.now(ZoneOffset.UTC), request.reason());
 		}
+		webhookEventPublisher.enqueue(subscription.getStatus() == SubscriptionStatus.CANCELED
+				? WebhookEventType.SUBSCRIPTION_CANCELED : WebhookEventType.SUBSCRIPTION_UPDATED,
+				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return response(subscription);
 	}
 
@@ -56,6 +64,8 @@ public class SubscriptionLifecycleService {
 					"An ended subscription cannot be reactivated; create a new subscription");
 		}
 		subscription.reactivate(now);
+		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_UPDATED,
+				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return response(subscription);
 	}
 
@@ -64,6 +74,8 @@ public class SubscriptionLifecycleService {
 		tenantService.requireActive(TenantContext.requireTenantId());
 		Subscription subscription = subscriptionService.requireSubscription(subscriptionId);
 		subscription.pause();
+		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_UPDATED,
+				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return response(subscription);
 	}
 
@@ -72,6 +84,8 @@ public class SubscriptionLifecycleService {
 		tenantService.requireActive(TenantContext.requireTenantId());
 		Subscription subscription = subscriptionService.requireSubscription(subscriptionId);
 		subscription.resume(OffsetDateTime.now(ZoneOffset.UTC));
+		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_UPDATED,
+				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return response(subscription);
 	}
 

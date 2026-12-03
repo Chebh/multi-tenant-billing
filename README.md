@@ -23,6 +23,9 @@ must send the same value in `X-Tenant-ID`. Tenant provisioning requires the `bil
 Tenant-owned JPA entities use Hibernate's tenant discriminator, and tenant context is cleared after
 each request. Do not expose the shared signing key to tenant clients.
 
+OpenAPI 3 is served at `/v3/api-docs`; Swagger UI is available at `/swagger-ui/index.html` and
+requires an authenticated token.
+
 The initial management endpoints are:
 
 | Method | Path | Purpose |
@@ -44,7 +47,11 @@ The initial management endpoints are:
 | `GET` | `/api/v1/invoices/{id}` | Retrieve an invoice and its lines |
 | `PATCH` | `/api/v1/invoices/{id}/finalize` | Finalize a draft invoice |
 | `PATCH` | `/api/v1/invoices/{id}/void` | Void a draft or open invoice |
-| `POST`, `GET` | `/api/v1/invoices/{id}/payment-attempts` | Simulate and list payment attempts |
+| `POST`, `GET` | `/api/v1/invoices/{id}/payment-attempts` | Simulate and list payment attempts; POST accepts `Idempotency-Key` |
+| `POST`, `GET` | `/api/v1/webhooks` | Register endpoints and list subscriptions (secret shown only at creation) |
+| `GET` | `/api/v1/webhooks/deliveries` | List delivery status, response, and retry details |
+| `POST` | `/api/v1/webhooks/{id}/disable` | Disable a webhook endpoint |
+| `POST` | `/api/v1/webhooks/deliveries/{deliveryId}/retry` | Manually retry a failed delivery |
 
 The database listens on `127.0.0.1:5432` and persists in the `postgres_data` Docker volume.
 `DATABASE_URL` (a JDBC URL) and `DATABASE_USER` default to `jdbc:postgresql://localhost:5432/billing`
@@ -54,18 +61,9 @@ application settings to match. PostgreSQL's initialization variables only apply 
 Use a unique, secure password outside local development and supply it through your deployment's
 secret management.
 
-Run integration tests against a dedicated PostgreSQL database. For the default Compose user,
-create a test database and point the application at it (use the configured user if overridden):
-
-```powershell
-docker compose exec postgres createdb -U billing billing_test
-$env:DATABASE_URL = 'jdbc:postgresql://localhost:5432/billing_test'
-# Set JWT_SECRET, JWT_ISSUER, and JWT_AUDIENCE as shown above if not already set.
-.\gradlew.bat test
-```
-
-The tests run Flyway against that database. Set `DATABASE_USER` and `DATABASE_PASSWORD` to match
-the database credentials, and unset or reset `DATABASE_URL` before running the application again.
+`BillingApplicationTests` uses a PostgreSQL 16 Testcontainer. Run
+`.\gradlew.bat test -Dbilling.integration=true` with Docker enabled to exercise migrations, tenant
+isolation, and database constraints. The regular unit suite does not require Docker.
 
 Flyway owns schema changes: add a new versioned SQL file under `src/main/resources/db/migration`
 instead of editing an applied migration. Hibernate validates mappings rather than creating tables.
@@ -76,8 +74,13 @@ subscription lifecycle, proration invoices, simulated payment attempts, renewal 
 dunning retries are implemented. Renewal and dunning jobs run per active tenant. Dunning retries
 occur on days 1, 3, 5, and 7 after the first failed attempt; after the fifth failed attempt the
 subscription becomes `UNPAID`.
+Trial-ending reminders enqueue a webhook event once when the trial expires within three days.
 
 Scheduled payment outcomes default to success; set `BILLING_SIMULATED_PAYMENT_SUCCESS=false` to
 exercise renewal failures and dunning locally. `BILLING_RENEWAL_CRON` and `BILLING_DUNNING_CRON`
-override the default schedules. Outbound webhook delivery and other remaining operational
-integrations are still to be built.
+override the default schedules. Webhook URLs are restricted to HTTPS public hosts, deliveries are
+signed with HMAC-SHA256, and failed deliveries use exponential retry with a per-endpoint limit.
+`BILLING_WEBHOOK_RETRY_CRON` overrides the retry schedule. Renewal, dunning, webhook, and trial
+reminder jobs use ShedLock. Idempotency is currently supported for payment attempts; remaining
+gaps include extending it to other critical writes, a transactional outbox, and running the
+PostgreSQL/Testcontainers tenant-isolation suite in a Docker-enabled environment.

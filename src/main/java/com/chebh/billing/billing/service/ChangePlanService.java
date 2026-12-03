@@ -22,6 +22,8 @@ import com.chebh.billing.subscription.web.dto.ChangePlanRequest;
 import com.chebh.billing.subscription.web.dto.QuantityUpdateRequest;
 import com.chebh.billing.subscription.web.dto.SubscriptionResponse;
 import com.chebh.billing.tenant.service.TenantService;
+import com.chebh.billing.webhook.domain.WebhookEventType;
+import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
 @Service
 public class ChangePlanService {
@@ -30,13 +32,16 @@ public class ChangePlanService {
 	private final TenantService tenantService;
 	private final InvoiceService invoiceService;
 	private final ProrationService prorationService;
+	private final WebhookEventPublisher webhookEventPublisher;
 
 	public ChangePlanService(SubscriptionService subscriptionService, TenantService tenantService,
-			InvoiceService invoiceService, ProrationService prorationService) {
+			InvoiceService invoiceService, ProrationService prorationService,
+			WebhookEventPublisher webhookEventPublisher) {
 		this.subscriptionService = subscriptionService;
 		this.tenantService = tenantService;
 		this.invoiceService = invoiceService;
 		this.prorationService = prorationService;
+		this.webhookEventPublisher = webhookEventPublisher;
 	}
 
 	@Transactional
@@ -82,6 +87,8 @@ public class ChangePlanService {
 		}
 
 		item.changePlan(newPlan.getId(), newQuantity);
+		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_UPDATED,
+				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return SubscriptionResponse.from(subscription, item,
 				prorationInvoice == null ? null : prorationInvoice.getId());
 	}

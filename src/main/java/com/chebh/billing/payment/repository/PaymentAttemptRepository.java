@@ -10,4 +10,6 @@ import com.chebh.billing.payment.domain.PaymentAttempt;
 public interface PaymentAttemptRepository extends JpaRepository<PaymentAttempt, UUID> {
 
 	List<PaymentAttempt> findAllByInvoiceIdOrderByAttemptedAtDesc(UUID invoiceId);
+
+	long countByInvoiceId(UUID invoiceId);
 }

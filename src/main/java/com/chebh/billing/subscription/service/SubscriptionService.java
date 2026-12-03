@@ -25,6 +25,8 @@ import com.chebh.billing.subscription.repository.SubscriptionRepository;
 import com.chebh.billing.subscription.web.dto.SubscriptionCreateRequest;
 import com.chebh.billing.subscription.web.dto.SubscriptionResponse;
 import com.chebh.billing.tenant.service.TenantService;
+import com.chebh.billing.webhook.domain.WebhookEventType;
+import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
 @Service
 public class SubscriptionService {
@@ -34,15 +36,18 @@ public class SubscriptionService {
 	private final PlanRepository planRepository;
 	private final TenantService tenantService;
 	private final InvoiceService invoiceService;
+	private final WebhookEventPublisher webhookEventPublisher;
 
 	public SubscriptionService(SubscriptionRepository subscriptionRepository,
 			SubscriptionItemRepository itemRepository, PlanRepository planRepository,
-			TenantService tenantService, InvoiceService invoiceService) {
+			TenantService tenantService, InvoiceService invoiceService,
+			WebhookEventPublisher webhookEventPublisher) {
 		this.subscriptionRepository = subscriptionRepository;
 		this.itemRepository = itemRepository;
 		this.planRepository = planRepository;
 		this.tenantService = tenantService;
 		this.invoiceService = invoiceService;
+		this.webhookEventPublisher = webhookEventPublisher;
 	}
 
 	@Transactional
@@ -65,6 +70,8 @@ public class SubscriptionService {
 		Invoice invoice = trialEndsAt == null
 				? invoiceService.createSubscriptionInvoice(subscription, plan, request.quantity())
 				: null;
+		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_CREATED,
+				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return SubscriptionResponse.from(subscription, item, invoice == null ? null : invoice.getId());
 	}
 

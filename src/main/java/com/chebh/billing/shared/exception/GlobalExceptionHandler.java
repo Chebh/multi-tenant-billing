@@ -18,9 +18,11 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(BillingException.class)
 	public ResponseEntity<ProblemDetail> handleBillingException(BillingException exception) {
 		HttpStatus status = switch (exception.getErrorCode()) {
-			case TENANT_NOT_FOUND, PLAN_NOT_FOUND, SUBSCRIPTION_NOT_FOUND, INVOICE_NOT_FOUND ->
+			case TENANT_NOT_FOUND, PLAN_NOT_FOUND, SUBSCRIPTION_NOT_FOUND, INVOICE_NOT_FOUND,
+					WEBHOOK_NOT_FOUND ->
 					HttpStatus.NOT_FOUND;
-			case TENANT_SLUG_CONFLICT, PLAN_CODE_CONFLICT, PLAN_INACTIVE, INVALID_STATE ->
+			case TENANT_SLUG_CONFLICT, PLAN_CODE_CONFLICT, PLAN_INACTIVE, INVALID_STATE,
+					IDEMPOTENCY_KEY_REUSED ->
 					HttpStatus.CONFLICT;
 			case TENANT_INACTIVE -> HttpStatus.FORBIDDEN;
 			case VALIDATION_ERROR -> HttpStatus.BAD_REQUEST;

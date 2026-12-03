@@ -32,6 +32,9 @@ public class Subscription extends BaseEntity {
 	@Column(name = "trial_ends_at")
 	private OffsetDateTime trialEndsAt;
 
+	@Column(name = "trial_reminder_sent_at")
+	private OffsetDateTime trialReminderSentAt;
+
 	@Column(name = "canceled_at")
 	private OffsetDateTime canceledAt;
 
@@ -71,6 +74,10 @@ public class Subscription extends BaseEntity {
 
 	public OffsetDateTime getTrialEndsAt() {
 		return trialEndsAt;
+	}
+
+	public OffsetDateTime getTrialReminderSentAt() {
+		return trialReminderSentAt;
 	}
 
 	public OffsetDateTime getCanceledAt() {
@@ -116,6 +123,10 @@ public class Subscription extends BaseEntity {
 
 	public void markUnpaid() {
 		status = SubscriptionStatus.UNPAID;
+	}
+
+	public void markTrialReminderSent(OffsetDateTime at) {
+		trialReminderSentAt = at;
 	}
 
 	public void markActive() {

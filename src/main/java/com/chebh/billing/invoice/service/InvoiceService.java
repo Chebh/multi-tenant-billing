@@ -20,6 +20,8 @@ import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
 import com.chebh.billing.subscription.domain.Subscription;
+import com.chebh.billing.webhook.domain.WebhookEventType;
+import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
 @Service
 public class InvoiceService {
@@ -27,12 +29,14 @@ public class InvoiceService {
 	private final InvoiceRepository invoiceRepository;
 	private final InvoiceLineRepository invoiceLineRepository;
 	private final InvoiceNumberService invoiceNumberService;
+	private final WebhookEventPublisher webhookEventPublisher;
 
 	public InvoiceService(InvoiceRepository invoiceRepository, InvoiceLineRepository invoiceLineRepository,
-			InvoiceNumberService invoiceNumberService) {
+			InvoiceNumberService invoiceNumberService, WebhookEventPublisher webhookEventPublisher) {
 		this.invoiceRepository = invoiceRepository;
 		this.invoiceLineRepository = invoiceLineRepository;
 		this.invoiceNumberService = invoiceNumberService;
+		this.webhookEventPublisher = webhookEventPublisher;
 	}
 
 	@Transactional
@@ -86,6 +90,8 @@ public class InvoiceService {
 		Invoice saved = invoiceRepository.saveAndFlush(invoice);
 		invoiceLineRepository.save(new InvoiceLine(saved.getId(), description, quantity, subtotalMinor,
 				periodStart, periodEnd));
+		webhookEventPublisher.enqueue(WebhookEventType.INVOICE_CREATED,
+				"{\"invoice_id\":\"" + saved.getId() + "\",\"total_minor\":" + saved.getTotalMinor() + "}");
 		return saved;
 	}
 

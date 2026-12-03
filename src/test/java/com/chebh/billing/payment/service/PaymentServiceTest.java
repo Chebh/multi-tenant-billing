@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -25,6 +26,7 @@ import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.subscription.domain.Subscription;
 import com.chebh.billing.subscription.domain.SubscriptionStatus;
 import com.chebh.billing.subscription.repository.SubscriptionRepository;
+import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
 class PaymentServiceTest {
 
@@ -32,8 +34,11 @@ class PaymentServiceTest {
 	private final PaymentAttemptRepository attemptRepository = mock(PaymentAttemptRepository.class);
 	private final SubscriptionRepository subscriptionRepository = mock(SubscriptionRepository.class);
 	private final PaymentSimulator simulator = new PaymentSimulator();
+	private final WebhookEventPublisher webhookEventPublisher = mock(WebhookEventPublisher.class);
+	private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
 	private final PaymentService service = new PaymentService(
-			invoiceRepository, attemptRepository, subscriptionRepository, simulator);
+			invoiceRepository, attemptRepository, subscriptionRepository, simulator,
+			webhookEventPublisher, idempotencyService);
 
 	@Test
 	void successfulPaymentPaysInvoiceAndActivatesSubscription() {
@@ -81,6 +86,22 @@ class PaymentServiceTest {
 
 		org.junit.jupiter.api.Assertions.assertThrows(
 				ConflictException.class, () -> service.simulatePayment(invoiceId, true));
+	}
+
+	@Test
+	void replaysTheOriginalPaymentForRepeatedIdempotencyKey() {
+		UUID invoiceId = UUID.randomUUID();
+		UUID attemptId = UUID.randomUUID();
+		PaymentAttempt existingAttempt = new PaymentAttempt(
+				invoiceId, 1000, "USD", PaymentStatus.SUCCEEDED, null);
+		when(idempotencyService.reserveOrLoad("once", "payment_attempt", invoiceId + ":true"))
+				.thenReturn(Optional.of(attemptId));
+		when(attemptRepository.findById(attemptId)).thenReturn(Optional.of(existingAttempt));
+
+		PaymentAttempt result = service.simulatePayment(invoiceId, true, "once");
+
+		assertEquals(existingAttempt, result);
+		verify(invoiceRepository, never()).findById(invoiceId);
 	}
 
 	private Invoice openInvoice(UUID subscriptionId) {
