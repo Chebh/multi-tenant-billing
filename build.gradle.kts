@@ -48,4 +48,5 @@ dependencies {
 
 tasks.withType<Test> {
 	useJUnitPlatform()
+	System.getProperty("billing.integration")?.let { systemProperty("billing.integration", it) }
 }

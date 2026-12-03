@@ -18,6 +18,9 @@ import com.chebh.billing.shared.security.TenantContext;
 @Service
 public class IdempotencyService {
 
+	public record Reservation(UUID resourceId, UUID relatedResourceId) {
+	}
+
 	private final JdbcTemplate jdbcTemplate;
 
 	public IdempotencyService(JdbcTemplate jdbcTemplate) {
@@ -25,7 +28,7 @@ public class IdempotencyService {
 	}
 
 	@Transactional
-	public Optional<UUID> reserveOrLoad(String key, String operation, String request) {
+	public Optional<Reservation> reserveOrLoad(String key, String operation, String request) {
 		String hash = sha256(request);
 		UUID tenantId = TenantContext.requireTenantId();
 		jdbcTemplate.update("""
@@ -36,7 +39,7 @@ public class IdempotencyService {
 				""", UUID.randomUUID(), tenantId, operation, key, hash);
 
 		return jdbcTemplate.queryForObject("""
-				SELECT request_hash, resource_id
+				SELECT request_hash, resource_id, related_resource_id
 				FROM idempotency_records
 				WHERE tenant_id = ? AND operation = ? AND idempotency_key = ?
 				""", (result, row) -> {
@@ -46,18 +49,27 @@ public class IdempotencyService {
 				throw new ConflictException(ErrorCode.IDEMPOTENCY_KEY_REUSED,
 						"Idempotency-Key was already used with a different request");
 			}
-			return Optional.ofNullable(result.getObject("resource_id", UUID.class));
+			UUID resourceId = result.getObject("resource_id", UUID.class);
+			return resourceId == null
+					? Optional.empty()
+					: Optional.of(new Reservation(resourceId,
+							result.getObject("related_resource_id", UUID.class)));
 		}, tenantId, operation, key);
 	}
 
 	@Transactional
 	public void complete(String key, String operation, UUID resourceId) {
+		complete(key, operation, resourceId, null);
+	}
+
+	@Transactional
+	public void complete(String key, String operation, UUID resourceId, UUID relatedResourceId) {
 		UUID tenantId = TenantContext.requireTenantId();
 		jdbcTemplate.update("""
 				UPDATE idempotency_records
-				SET resource_id = ?, updated_at = now()
+				SET resource_id = ?, related_resource_id = ?, updated_at = now()
 				WHERE tenant_id = ? AND operation = ? AND idempotency_key = ?
-				""", resourceId, tenantId, operation, key);
+				""", resourceId, relatedResourceId, tenantId, operation, key);
 	}
 
 	private String sha256(String value) {

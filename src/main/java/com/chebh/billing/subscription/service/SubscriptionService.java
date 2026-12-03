@@ -10,9 +10,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.service.InvoiceService;
+import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PlanInterval;
 import com.chebh.billing.plan.repository.PlanRepository;
+import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
@@ -37,21 +39,50 @@ public class SubscriptionService {
 	private final TenantService tenantService;
 	private final InvoiceService invoiceService;
 	private final WebhookEventPublisher webhookEventPublisher;
+	private final IdempotencyService idempotencyService;
 
 	public SubscriptionService(SubscriptionRepository subscriptionRepository,
 			SubscriptionItemRepository itemRepository, PlanRepository planRepository,
 			TenantService tenantService, InvoiceService invoiceService,
-			WebhookEventPublisher webhookEventPublisher) {
+			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService) {
 		this.subscriptionRepository = subscriptionRepository;
 		this.itemRepository = itemRepository;
 		this.planRepository = planRepository;
 		this.tenantService = tenantService;
 		this.invoiceService = invoiceService;
 		this.webhookEventPublisher = webhookEventPublisher;
+		this.idempotencyService = idempotencyService;
 	}
 
 	@Transactional
 	public SubscriptionResponse create(SubscriptionCreateRequest request) {
+		return createNew(request);
+	}
+
+	@Transactional
+	public SubscriptionResponse create(SubscriptionCreateRequest request, String idempotencyKey) {
+		if (idempotencyKey == null || idempotencyKey.isBlank()) {
+			return createNew(request);
+		}
+		String key = idempotencyKey.trim();
+		if (key.length() > 255) {
+			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+					"Idempotency-Key must be 255 characters or fewer");
+		}
+		String operation = "subscription_create";
+		var existing = idempotencyService.reserveOrLoad(key, operation, requestFingerprint(request));
+		if (existing.isPresent()) {
+			tenantService.requireActive(TenantContext.requireTenantId());
+			Subscription subscription = requireSubscription(existing.get().resourceId());
+			SubscriptionItem item = requireItem(subscription.getId());
+			return SubscriptionResponse.from(subscription, item, existing.get().relatedResourceId());
+		}
+		SubscriptionResponse response = createNew(request);
+		idempotencyService.complete(key, operation, response.id(), response.invoiceId());
+		return response;
+	}
+
+	private SubscriptionResponse createNew(SubscriptionCreateRequest request) {
 		tenantService.requireActive(TenantContext.requireTenantId());
 		Plan plan = requireActivePlan(request.planId());
 		int trialDays = request.trialDays() == null ? plan.getTrialDays() : request.trialDays();
@@ -73,6 +104,14 @@ public class SubscriptionService {
 		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_CREATED,
 				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return SubscriptionResponse.from(subscription, item, invoice == null ? null : invoice.getId());
+	}
+
+	private String requestFingerprint(SubscriptionCreateRequest request) {
+		String trialDays = request.trialDays() == null ? "" : request.trialDays().toString();
+		String taxPercentage = request.taxPercentage() == null
+				? ""
+				: request.taxPercentage().stripTrailingZeros().toPlainString();
+		return request.planId() + ":" + request.quantity() + ":" + trialDays + ":" + taxPercentage;
 	}
 
 	@Transactional(readOnly = true)

@@ -94,7 +94,7 @@ public class PaymentService {
 		String request = invoiceId + ":" + succeed;
 		var existingId = idempotencyService.reserveOrLoad(key, operation, request);
 		if (existingId.isPresent()) {
-			return attemptRepository.findById(existingId.get())
+			return attemptRepository.findById(existingId.get().resourceId())
 					.orElseThrow(() -> new IllegalStateException("Idempotency record references a missing attempt"));
 		}
 		PaymentAttempt attempt = simulatePayment(invoiceId, succeed);

@@ -95,7 +95,7 @@ class PaymentServiceTest {
 		PaymentAttempt existingAttempt = new PaymentAttempt(
 				invoiceId, 1000, "USD", PaymentStatus.SUCCEEDED, null);
 		when(idempotencyService.reserveOrLoad("once", "payment_attempt", invoiceId + ":true"))
-				.thenReturn(Optional.of(attemptId));
+				.thenReturn(Optional.of(new IdempotencyService.Reservation(attemptId, null)));
 		when(attemptRepository.findById(attemptId)).thenReturn(Optional.of(existingAttempt));
 
 		PaymentAttempt result = service.simulatePayment(invoiceId, true, "once");

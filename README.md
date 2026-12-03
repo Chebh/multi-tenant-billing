@@ -37,7 +37,7 @@ The initial management endpoints are:
 | `GET`, `PUT` | `/api/v1/plans/{id}` | Read or update a tenant plan |
 | `PATCH` | `/api/v1/plans/{id}/archive` | Archive a plan |
 | `PATCH` | `/api/v1/plans/{id}/activate` | Reactivate a plan |
-| `POST`, `GET` | `/api/v1/subscriptions` | Create or retrieve a subscription |
+| `POST`, `GET` | `/api/v1/subscriptions` | Create or retrieve a subscription; POST accepts `Idempotency-Key` |
 | `PATCH` | `/api/v1/subscriptions/{id}/cancel` | Cancel now or at period end |
 | `POST` | `/api/v1/subscriptions/{id}/reactivate` | Reactivate a canceled subscription |
 | `PATCH` | `/api/v1/subscriptions/{id}/plan` | Change plan, optionally invoicing proration immediately |
@@ -81,6 +81,6 @@ exercise renewal failures and dunning locally. `BILLING_RENEWAL_CRON` and `BILLI
 override the default schedules. Webhook URLs are restricted to HTTPS public hosts, deliveries are
 signed with HMAC-SHA256, and failed deliveries use exponential retry with a per-endpoint limit.
 `BILLING_WEBHOOK_RETRY_CRON` overrides the retry schedule. Renewal, dunning, webhook, and trial
-reminder jobs use ShedLock. Idempotency is currently supported for payment attempts; remaining
-gaps include extending it to other critical writes, a transactional outbox, and running the
-PostgreSQL/Testcontainers tenant-isolation suite in a Docker-enabled environment.
+reminder jobs use ShedLock. Idempotency is supported for subscription creation and payment
+attempts; remaining gaps include extending it to other critical writes, a transactional outbox,
+and running the PostgreSQL/Testcontainers tenant-isolation suite in a Docker-enabled environment.
