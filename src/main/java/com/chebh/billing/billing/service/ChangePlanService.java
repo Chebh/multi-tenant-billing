@@ -3,6 +3,7 @@ package com.chebh.billing.billing.service;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -10,7 +11,9 @@ import org.springframework.transaction.annotation.Transactional;
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.service.InvoiceService;
 import com.chebh.billing.invoice.service.ProrationService;
+import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.plan.domain.Plan;
+import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.security.TenantContext;
@@ -33,15 +36,17 @@ public class ChangePlanService {
 	private final InvoiceService invoiceService;
 	private final ProrationService prorationService;
 	private final WebhookEventPublisher webhookEventPublisher;
+	private final IdempotencyService idempotencyService;
 
 	public ChangePlanService(SubscriptionService subscriptionService, TenantService tenantService,
 			InvoiceService invoiceService, ProrationService prorationService,
-			WebhookEventPublisher webhookEventPublisher) {
+			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService) {
 		this.subscriptionService = subscriptionService;
 		this.tenantService = tenantService;
 		this.invoiceService = invoiceService;
 		this.prorationService = prorationService;
 		this.webhookEventPublisher = webhookEventPublisher;
+		this.idempotencyService = idempotencyService;
 	}
 
 	@Transactional
@@ -52,11 +57,49 @@ public class ChangePlanService {
 	}
 
 	@Transactional
+	public SubscriptionResponse changePlan(UUID subscriptionId, ChangePlanRequest request, String idempotencyKey) {
+		return idempotent(idempotencyKey, "subscription_plan_change",
+				subscriptionId + ":" + request.planId() + ":" + request.quantity() + ":"
+						+ request.immediateProration(),
+				subscriptionId, () -> changePlan(subscriptionId, request));
+	}
+
+	@Transactional
 	public SubscriptionResponse updateQuantity(UUID subscriptionId, QuantityUpdateRequest request) {
 		tenantService.requireActive(TenantContext.requireTenantId());
 		SubscriptionItem item = subscriptionService.requireItem(subscriptionId);
 		Plan plan = subscriptionService.requireActivePlan(item.getPlanId());
 		return update(subscriptionId, plan, request.quantity(), request.immediateProration());
+	}
+
+	@Transactional
+	public SubscriptionResponse updateQuantity(UUID subscriptionId, QuantityUpdateRequest request,
+			String idempotencyKey) {
+		return idempotent(idempotencyKey, "subscription_quantity_update",
+				subscriptionId + ":" + request.quantity() + ":" + request.immediateProration(),
+				subscriptionId, () -> updateQuantity(subscriptionId, request));
+	}
+
+	private SubscriptionResponse idempotent(String idempotencyKey, String operation,
+			String requestFingerprint, UUID subscriptionId, Supplier<SubscriptionResponse> action) {
+		if (idempotencyKey == null || idempotencyKey.isBlank()) {
+			return action.get();
+		}
+		String key = idempotencyKey.trim();
+		if (key.length() > 255) {
+			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+					"Idempotency-Key must be 255 characters or fewer");
+		}
+		var existing = idempotencyService.reserveOrLoad(key, operation, requestFingerprint);
+		if (existing.isPresent()) {
+			tenantService.requireActive(TenantContext.requireTenantId());
+			Subscription subscription = subscriptionService.requireSubscription(subscriptionId);
+			SubscriptionItem item = subscriptionService.requireItem(subscriptionId);
+			return SubscriptionResponse.from(subscription, item, existing.get().relatedResourceId());
+		}
+		SubscriptionResponse response = action.get();
+		idempotencyService.complete(key, operation, subscriptionId, response.invoiceId());
+		return response;
 	}
 
 	private SubscriptionResponse update(UUID subscriptionId, Plan newPlan, int newQuantity,

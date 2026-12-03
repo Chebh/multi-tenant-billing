@@ -40,8 +40,8 @@ The initial management endpoints are:
 | `POST`, `GET` | `/api/v1/subscriptions` | Create or retrieve a subscription; POST accepts `Idempotency-Key` |
 | `PATCH` | `/api/v1/subscriptions/{id}/cancel` | Cancel now or at period end |
 | `POST` | `/api/v1/subscriptions/{id}/reactivate` | Reactivate a canceled subscription |
-| `PATCH` | `/api/v1/subscriptions/{id}/plan` | Change plan, optionally invoicing proration immediately |
-| `PATCH` | `/api/v1/subscriptions/{id}/quantity` | Change seat quantity, optionally invoicing proration |
+| `PATCH` | `/api/v1/subscriptions/{id}/plan` | Change plan, optionally invoicing proration immediately; accepts `Idempotency-Key` |
+| `PATCH` | `/api/v1/subscriptions/{id}/quantity` | Change seat quantity, optionally invoicing proration; accepts `Idempotency-Key` |
 | `POST` | `/api/v1/subscriptions/{id}/pause` | Pause an active or trialing subscription |
 | `POST` | `/api/v1/subscriptions/{id}/resume` | Resume a paused subscription |
 | `GET` | `/api/v1/invoices/{id}` | Retrieve an invoice and its lines |
@@ -81,6 +81,6 @@ exercise renewal failures and dunning locally. `BILLING_RENEWAL_CRON` and `BILLI
 override the default schedules. Webhook URLs are restricted to HTTPS public hosts, deliveries are
 signed with HMAC-SHA256, and failed deliveries use exponential retry with a per-endpoint limit.
 `BILLING_WEBHOOK_RETRY_CRON` overrides the retry schedule. Renewal, dunning, webhook, and trial
-reminder jobs use ShedLock. Idempotency is supported for subscription creation and payment
-attempts; remaining gaps include extending it to other critical writes, a transactional outbox,
-and running the PostgreSQL/Testcontainers tenant-isolation suite in a Docker-enabled environment.
+reminder jobs use ShedLock. Idempotency is supported for subscription creation, changes, and
+payment attempts; remaining gaps include extending it to other critical writes, a transactional
+outbox, and running the PostgreSQL/Testcontainers tenant-isolation suite in a Docker-enabled environment.

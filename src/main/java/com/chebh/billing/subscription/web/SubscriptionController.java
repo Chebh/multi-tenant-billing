@@ -74,13 +74,15 @@ public class SubscriptionController {
 
 	@PatchMapping("/{id}/plan")
 	public SubscriptionResponse changePlan(@PathVariable UUID id,
+			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
 			@Valid @RequestBody ChangePlanRequest request) {
-		return changePlanService.changePlan(id, request);
+		return changePlanService.changePlan(id, request, idempotencyKey);
 	}
 
 	@PatchMapping("/{id}/quantity")
 	public SubscriptionResponse updateQuantity(@PathVariable UUID id,
+			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
 			@Valid @RequestBody QuantityUpdateRequest request) {
-		return changePlanService.updateQuantity(id, request);
+		return changePlanService.updateQuantity(id, request, idempotencyKey);
 	}
 }
