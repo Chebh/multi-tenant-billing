@@ -112,6 +112,8 @@ public class ChangePlanService {
 
 		SubscriptionItem item = subscriptionService.requireItem(subscriptionId);
 		Plan oldPlan = subscriptionService.requirePlan(item.getPlanId());
+		int oldBilledQuantity = billedQuantity(oldPlan, item.getQuantity());
+		int newBilledQuantity = billedQuantity(newPlan, newQuantity);
 		if (oldPlan.getBillingInterval() != newPlan.getBillingInterval()
 				|| !oldPlan.getCurrency().equals(newPlan.getCurrency())) {
 			throw new ConflictException(ErrorCode.INVALID_STATE,
@@ -122,8 +124,8 @@ public class ChangePlanService {
 		if (immediateProration) {
 			OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 			ProrationService.ProrationResult proration = prorationService.calculate(
-					oldPlan.getAmountMinor(), item.getQuantity(),
-					newPlan.getAmountMinor(), newQuantity,
+					oldPlan.getAmountMinor(), oldBilledQuantity,
+					newPlan.getAmountMinor(), newBilledQuantity,
 					subscription.getCurrentPeriodStart(), subscription.getCurrentPeriodEnd(), now);
 			prorationInvoice = invoiceService.createProrationInvoice(subscription, newPlan,
 					proration.netMinor(), now, subscription.getCurrentPeriodEnd()).orElse(null);
@@ -134,5 +136,14 @@ public class ChangePlanService {
 				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return SubscriptionResponse.from(subscription, item,
 				prorationInvoice == null ? null : prorationInvoice.getId());
+	}
+
+	private int billedQuantity(Plan plan, int requestedQuantity) {
+		return switch (plan.getPricingModel()) {
+			case FLAT -> 1;
+			case PER_SEAT -> requestedQuantity;
+			case USAGE -> throw new BusinessException(ErrorCode.INVALID_STATE,
+					"Usage-based plans require usage metering, which is not enabled");
+		};
 	}
 }

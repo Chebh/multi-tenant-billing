@@ -53,6 +53,9 @@ The initial management endpoints are:
 | `POST` | `/api/v1/webhooks/{id}/disable` | Disable a webhook endpoint |
 | `POST` | `/api/v1/webhooks/deliveries/{deliveryId}/retry` | Manually retry a failed delivery |
 
+Flat plans charge once regardless of subscription quantity; per-seat plans multiply the unit
+price by quantity. Usage-based plans are reserved but rejected until usage metering is enabled.
+
 The database listens on `127.0.0.1:5432` and persists in the `postgres_data` Docker volume.
 `DATABASE_URL` (a JDBC URL) and `DATABASE_USER` default to `jdbc:postgresql://localhost:5432/billing`
 and `billing`. Override them and `DATABASE_PASSWORD` for other deployments. For Compose,

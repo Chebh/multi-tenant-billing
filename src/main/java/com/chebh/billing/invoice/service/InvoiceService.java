@@ -17,6 +17,9 @@ import com.chebh.billing.invoice.domain.InvoiceType;
 import com.chebh.billing.invoice.repository.InvoiceLineRepository;
 import com.chebh.billing.invoice.repository.InvoiceRepository;
 import com.chebh.billing.plan.domain.Plan;
+import com.chebh.billing.plan.domain.PricingModel;
+import com.chebh.billing.shared.exception.BusinessException;
+import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
 import com.chebh.billing.subscription.domain.Subscription;
@@ -41,11 +44,17 @@ public class InvoiceService {
 
 	@Transactional
 	public Invoice createSubscriptionInvoice(Subscription subscription, Plan plan, int quantity) {
-		long subtotal = Math.multiplyExact(plan.getAmountMinor(), quantity);
+		int billedQuantity = switch (plan.getPricingModel()) {
+			case FLAT -> 1;
+			case PER_SEAT -> quantity;
+			case USAGE -> throw new BusinessException(ErrorCode.INVALID_STATE,
+					"Usage-based plans require usage metering, which is not enabled");
+		};
+		long subtotal = Math.multiplyExact(plan.getAmountMinor(), billedQuantity);
 		BigDecimal taxPercentage = subscription.getTaxPercentage();
 		long tax = calculateTax(subtotal, taxPercentage);
 		return create(subscription.getId(), InvoiceType.SUBSCRIPTION, plan.getCurrency(), subtotal, tax,
-				taxPercentage, quantity, plan.getName() + " subscription", subscription.getCurrentPeriodStart(),
+				taxPercentage, billedQuantity, plan.getName() + " subscription", subscription.getCurrentPeriodStart(),
 				subscription.getCurrentPeriodEnd());
 	}
 
