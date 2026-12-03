@@ -25,14 +25,36 @@ public class TenantService {
 
 	private final TenantRepository tenantRepository;
 	private final AuditLogService auditLogService;
+	private final TenantProvisioningIdempotencyService provisioningIdempotencyService;
 
-	public TenantService(TenantRepository tenantRepository, AuditLogService auditLogService) {
+	public TenantService(TenantRepository tenantRepository, AuditLogService auditLogService,
+			TenantProvisioningIdempotencyService provisioningIdempotencyService) {
 		this.tenantRepository = tenantRepository;
 		this.auditLogService = auditLogService;
+		this.provisioningIdempotencyService = provisioningIdempotencyService;
 	}
 
 	@Transactional
 	public Tenant create(TenantCreateRequest request) {
+		return createTenant(request);
+	}
+
+	@Transactional
+	public Tenant create(TenantCreateRequest request, String idempotencyKey, String actor) {
+		if (idempotencyKey == null) {
+			return createTenant(request);
+		}
+		var existing = provisioningIdempotencyService.reserveOrLoad(
+				idempotencyKey, actor, requestFingerprint(request));
+		if (existing.isPresent()) {
+			return requireTenant(existing.get());
+		}
+		Tenant tenant = createTenant(request);
+		provisioningIdempotencyService.complete(idempotencyKey, actor, tenant.getId());
+		return tenant;
+	}
+
+	private Tenant createTenant(TenantCreateRequest request) {
 		validateTimezone(request.timezone());
 		if (tenantRepository.existsBySlug(request.slug())) {
 			throw new ConflictException(ErrorCode.TENANT_SLUG_CONFLICT,
@@ -48,6 +70,14 @@ public class TenantService {
 		}
 		auditLogService.recordForTenant(tenant.getId(), "tenant.created", "tenant", tenant.getId());
 		return tenant;
+	}
+
+	private String requestFingerprint(TenantCreateRequest request) {
+		return field(request.name()) + field(request.slug()) + field(request.timezone()) + field(request.currency());
+	}
+
+	private String field(String value) {
+		return value == null ? "-1:" : value.length() + ":" + value;
 	}
 
 	@Transactional(readOnly = true)

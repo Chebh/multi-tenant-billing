@@ -1,11 +1,14 @@
 package com.chebh.billing.tenant.web;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,8 +33,11 @@ public class TenantController {
 
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
-	public TenantResponse create(@Valid @RequestBody TenantCreateRequest request) {
-		return TenantResponse.from(tenantService.create(request));
+	public TenantResponse create(
+			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+			@AuthenticationPrincipal Jwt jwt,
+			@Valid @RequestBody TenantCreateRequest request) {
+		return TenantResponse.from(tenantService.create(request, idempotencyKey, jwt.getSubject()));
 	}
 
 	@GetMapping("/me")

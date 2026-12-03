@@ -35,7 +35,7 @@ The initial management endpoints are:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/api/v1/tenants` | Provision a tenant (`billing:admin`) |
+| `POST` | `/api/v1/tenants` | Provision a tenant (`billing:admin`); accepts `Idempotency-Key` |
 | `GET`, `PUT` | `/api/v1/tenants/me` | Read or update the authenticated tenant |
 | `PATCH` | `/api/v1/tenants/me/status` | Update tenant status |
 | `GET`, `POST` | `/api/v1/plans` | List or create plans for the authenticated tenant; POST accepts `Idempotency-Key` |

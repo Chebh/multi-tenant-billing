@@ -117,11 +117,15 @@ class BillingApplicationTests {
 		assertEquals(1, jdbc.queryForObject(
 				"SELECT count(*) FROM flyway_schema_history WHERE version = '9' AND success",
 				Integer.class));
-		assertEquals(11, jdbc.queryForObject(
+		assertEquals(1, jdbc.queryForObject(
+				"SELECT count(*) FROM flyway_schema_history WHERE version = '10' AND success",
+				Integer.class));
+		assertEquals(12, jdbc.queryForObject(
 				"SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() "
 						+ "AND table_name IN ('tenants', 'plans', 'subscriptions', 'subscription_items', "
 						+ "'invoices', 'invoice_lines', 'payment_attempts', 'webhook_endpoints', "
-						+ "'webhook_deliveries', 'audit_logs', 'idempotency_records')",
+						+ "'webhook_deliveries', 'audit_logs', 'idempotency_records', "
+						+ "'tenant_provisioning_idempotency')",
 				Integer.class));
 		assertEquals(11, jdbc.queryForObject(
 				"SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() "
