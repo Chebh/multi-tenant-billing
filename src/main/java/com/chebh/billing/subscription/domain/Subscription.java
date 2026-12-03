@@ -8,6 +8,7 @@ import org.hibernate.annotations.SQLRestriction;
 import com.chebh.billing.shared.domain.BaseEntity;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
+import com.chebh.billing.shared.util.MoneyUtils;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
@@ -35,8 +36,8 @@ public class Subscription extends BaseEntity {
 	@Column(name = "trial_reminder_sent_at")
 	private OffsetDateTime trialReminderSentAt;
 
-	@Column(name = "pending_proration_minor", nullable = false)
-	private long pendingProrationMinor;
+	@Column(name = "pending_proration_minor", nullable = false, precision = 19, scale = 0)
+	private BigDecimal pendingProrationMinor = BigDecimal.ZERO;
 
 	@Column(name = "canceled_at")
 	private OffsetDateTime canceledAt;
@@ -83,7 +84,7 @@ public class Subscription extends BaseEntity {
 		return trialReminderSentAt;
 	}
 
-	public long getPendingProrationMinor() {
+	public BigDecimal getPendingProrationMinor() {
 		return pendingProrationMinor;
 	}
 
@@ -136,12 +137,12 @@ public class Subscription extends BaseEntity {
 		trialReminderSentAt = at;
 	}
 
-	public void addPendingProration(long amountMinor) {
-		pendingProrationMinor = Math.addExact(pendingProrationMinor, amountMinor);
+	public void addPendingProration(BigDecimal amountMinor) {
+		pendingProrationMinor = MoneyUtils.minorUnits(pendingProrationMinor.add(amountMinor));
 	}
 
 	public void clearPendingProration() {
-		pendingProrationMinor = 0;
+		pendingProrationMinor = BigDecimal.ZERO;
 	}
 
 	public void markActive() {

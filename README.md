@@ -105,9 +105,10 @@ subscription becomes `UNPAID`.
 Trial-ending reminders enqueue a webhook event once when the trial expires within three days.
 Overdue dunning retries are spaced at least one day apart, even when a job was delayed.
 
-Amounts are represented as integer minor units (`bigint` in PostgreSQL and `long` in Java).
+Amounts are represented as integer minor units (`numeric(19,0)` in PostgreSQL and `BigDecimal` in Java).
 Proration calculates with `BigDecimal` and rounds each credit and charge to the nearest minor unit
 using `HALF_UP` before subtracting them. Tax percentages use `numeric(5,2)` and `BigDecimal`.
+Tax also rounds to the nearest minor unit using `HALF_UP`.
 
 Scheduled payment outcomes default to success; set `BILLING_SIMULATED_PAYMENT_SUCCESS=false` to
 exercise renewal failures and dunning locally. `BILLING_RENEWAL_CRON` and `BILLING_DUNNING_CRON`
@@ -118,3 +119,6 @@ exponential retry with a per-endpoint limit. `BILLING_WEBHOOK_RETRY_CRON` overri
 schedule. Renewal, dunning, webhook, and trial reminder jobs use ShedLock. Idempotency is supported
 for tenant provisioning, plan creation, subscription creation, lifecycle and plan/quantity changes,
 payment attempts, and usage records.
+Successful idempotent writes store their response in the same transaction as the mutation.
+Reusing a key with a different request returns 409. A key created before response snapshots were
+introduced cannot reproduce the original response and returns 409 rather than a later resource state.

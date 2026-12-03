@@ -37,7 +37,7 @@ public class TenantController {
 			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
 			@AuthenticationPrincipal Jwt jwt,
 			@Valid @RequestBody TenantCreateRequest request) {
-		return TenantResponse.from(tenantService.create(request, idempotencyKey, jwt.getSubject()));
+		return tenantService.create(request, idempotencyKey, jwt.getSubject());
 	}
 
 	@GetMapping("/me")

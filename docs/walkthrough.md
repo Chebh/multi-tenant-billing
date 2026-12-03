@@ -3,11 +3,11 @@
 Start PostgreSQL and the application as described in the README. This example uses local HS256
 tokens and simulated payments; it is not a production authentication setup.
 
-For webhook delivery, provide an HTTPS receiver you control at a publicly resolvable address. The
-application intentionally rejects localhost, private addresses and redirects. The receiver must
-validate `X-Billing-Signature` with the registration secret before accepting the event: the
-`WebhookSignerTest` shows the timestamp, HMAC and five-minute freshness checks. Never send the
-signing secret to the receiver in the webhook request.
+For webhook delivery, provide a publicly reachable HTTPS reverse proxy you control that forwards
+to `127.0.0.1:8089` on this machine. The application intentionally rejects localhost, private
+addresses and redirects. The included Node.js receiver validates the HMAC and enforces a
+five-minute freshness window. The proxy must forward the body and signature header unchanged.
+Use a private development proxy and do not send production events or secrets through it.
 
 In PowerShell, with `JWT_SECRET`, `JWT_ISSUER` and `JWT_AUDIENCE` still set as when starting the
 application:
@@ -57,8 +57,8 @@ $receiverUrl = 'https://your-public-receiver.example/webhook'
 $webhook = Send-Billing Post '/api/v1/webhooks' $headers @{
     url = $receiverUrl; events = @('DUNNING_STARTED'); maxAttempts = 8
 }
-# Configure the receiver with $webhook.signingSecret before continuing.
-# It is shown only once; handle it as a secret.
+# Configure the receiver in another terminal before continuing.
+# The secret is shown only once; handle it as a secret.
 Write-Host "Receiver signing secret: $($webhook.signingSecret)"
 Read-Host 'Configure the receiver, then press Enter'
 
@@ -83,5 +83,16 @@ $changed.quantity; $payment.status; $invoice.status; $current.status
 The expected values are `3`, `FAILED`, `PAST_DUE`, and `PAST_DUE`. The failure starts dunning
 and enqueues `dunning.started`. The webhook worker runs every five minutes by default. After it
 runs, inspect `GET /api/v1/webhooks/deliveries` with `$headers` and verify that the receiver
-accepted the signed `dunning.started` event. Dunning retries occur later, not immediately.
-Do not use the test token helper or a public test receiver for production data.
+accepted the signed `dunning.started` event. To start the receiver, use Node.js in another
+terminal after registration and before continuing:
+
+```powershell
+$env:WEBHOOK_SIGNING_SECRET = '<signing secret shown above>'
+node .\examples\webhook-receiver.js
+```
+
+The receiver logs accepted event names and responds with 204; invalid or stale signatures receive
+401. Run `node --test .\examples\webhook-receiver.test.js` to exercise the receiver locally.
+The timestamp check limits replay age but does not deduplicate events within that window; a real
+consumer must implement durable deduplication. Dunning retries occur later, not immediately.
+Do not use the test token helper or example receiver for production data.

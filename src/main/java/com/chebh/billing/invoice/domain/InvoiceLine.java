@@ -1,11 +1,13 @@
 package com.chebh.billing.invoice.domain;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import org.hibernate.annotations.SQLRestriction;
 
 import com.chebh.billing.shared.domain.BaseEntity;
+import com.chebh.billing.shared.util.MoneyUtils;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -25,8 +27,8 @@ public class InvoiceLine extends BaseEntity {
 	@Column(nullable = false)
 	private int quantity;
 
-	@Column(name = "amount_minor", nullable = false)
-	private long amountMinor;
+	@Column(name = "amount_minor", nullable = false, precision = 19, scale = 0)
+	private BigDecimal amountMinor;
 
 	@Column(name = "period_start")
 	private OffsetDateTime periodStart;
@@ -37,12 +39,12 @@ public class InvoiceLine extends BaseEntity {
 	protected InvoiceLine() {
 	}
 
-	public InvoiceLine(UUID invoiceId, String description, int quantity, long amountMinor,
+	public InvoiceLine(UUID invoiceId, String description, int quantity, BigDecimal amountMinor,
 			OffsetDateTime periodStart, OffsetDateTime periodEnd) {
 		this.invoiceId = invoiceId;
 		this.description = description;
 		this.quantity = quantity;
-		this.amountMinor = amountMinor;
+		this.amountMinor = MoneyUtils.minorUnits(amountMinor);
 		this.periodStart = periodStart;
 		this.periodEnd = periodEnd;
 	}
@@ -59,7 +61,7 @@ public class InvoiceLine extends BaseEntity {
 		return quantity;
 	}
 
-	public long getAmountMinor() {
+	public BigDecimal getAmountMinor() {
 		return amountMinor;
 	}
 

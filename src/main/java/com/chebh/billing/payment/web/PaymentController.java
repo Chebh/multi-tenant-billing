@@ -34,8 +34,7 @@ public class PaymentController {
 	public PaymentAttemptResponse simulate(@PathVariable UUID invoiceId,
 			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
 			@Valid @RequestBody PaymentSimulationRequest request) {
-		return PaymentAttemptResponse.from(
-				paymentService.simulatePayment(invoiceId, request.succeed(), idempotencyKey));
+		return paymentService.simulatePayment(invoiceId, request.succeed(), idempotencyKey);
 	}
 
 	@GetMapping

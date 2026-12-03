@@ -13,7 +13,8 @@ import com.chebh.billing.shared.exception.ErrorCode;
 
 class IdempotencyServiceTest {
 
-	private final IdempotencyService service = new IdempotencyService(mock(JdbcTemplate.class));
+	private final IdempotencyService service = new IdempotencyService(mock(JdbcTemplate.class),
+			mock(tools.jackson.databind.ObjectMapper.class));
 
 	@Test
 	void trimsValidKeyAndTreatsMissingKeyAsOptional() {

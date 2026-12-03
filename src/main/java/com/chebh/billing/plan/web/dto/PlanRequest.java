@@ -1,10 +1,13 @@
 package com.chebh.billing.plan.web.dto;
 
+import java.math.BigDecimal;
+
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PlanInterval;
 import com.chebh.billing.plan.domain.PricingModel;
 
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -17,7 +20,7 @@ public record PlanRequest(
 		@Size(max = 2000) String description,
 		@NotNull PricingModel pricingModel,
 		@NotNull PlanInterval billingInterval,
-		@PositiveOrZero long amountMinor,
+		@NotNull @PositiveOrZero @Digits(integer = 19, fraction = 0) BigDecimal amountMinor,
 		@NotBlank @Pattern(regexp = "[A-Z]{3}") String currency,
 		@Min(0) int trialDays) {
 

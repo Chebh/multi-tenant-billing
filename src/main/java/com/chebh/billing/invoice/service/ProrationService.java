@@ -10,10 +10,10 @@ import org.springframework.stereotype.Service;
 @Service
 public class ProrationService {
 
-	public ProrationResult calculate(long oldUnitPriceMinor, int oldQuantity,
-			long newUnitPriceMinor, int newQuantity, OffsetDateTime periodStart,
+	public ProrationResult calculate(BigDecimal oldUnitPriceMinor, int oldQuantity,
+			BigDecimal newUnitPriceMinor, int newQuantity, OffsetDateTime periodStart,
 			OffsetDateTime periodEnd, OffsetDateTime at) {
-		if (oldUnitPriceMinor < 0 || newUnitPriceMinor < 0) {
+		if (oldUnitPriceMinor.signum() < 0 || newUnitPriceMinor.signum() < 0) {
 			throw new IllegalArgumentException("Unit prices cannot be negative");
 		}
 		if (oldQuantity < 1 || newQuantity < 1) {
@@ -27,19 +27,18 @@ public class ProrationService {
 		OffsetDateTime boundedAt = at.isBefore(periodStart) ? periodStart
 				: at.isAfter(periodEnd) ? periodEnd : at;
 		long remainingMillis = Duration.between(boundedAt, periodEnd).toMillis();
-		long creditMinor = proratedAmount(oldUnitPriceMinor, oldQuantity, remainingMillis, totalMillis);
-		long chargeMinor = proratedAmount(newUnitPriceMinor, newQuantity, remainingMillis, totalMillis);
-		return new ProrationResult(creditMinor, chargeMinor, Math.subtractExact(chargeMinor, creditMinor));
+		BigDecimal creditMinor = proratedAmount(oldUnitPriceMinor, oldQuantity, remainingMillis, totalMillis);
+		BigDecimal chargeMinor = proratedAmount(newUnitPriceMinor, newQuantity, remainingMillis, totalMillis);
+		return new ProrationResult(creditMinor, chargeMinor, chargeMinor.subtract(creditMinor));
 	}
 
-	private long proratedAmount(long unitPriceMinor, int quantity, long remainingMillis, long totalMillis) {
-		return BigDecimal.valueOf(unitPriceMinor)
+	private BigDecimal proratedAmount(BigDecimal unitPriceMinor, int quantity, long remainingMillis, long totalMillis) {
+		return unitPriceMinor
 				.multiply(BigDecimal.valueOf(quantity))
 				.multiply(BigDecimal.valueOf(remainingMillis))
-				.divide(BigDecimal.valueOf(totalMillis), 0, RoundingMode.HALF_UP)
-				.longValueExact();
+				.divide(BigDecimal.valueOf(totalMillis), 0, RoundingMode.HALF_UP);
 	}
 
-	public record ProrationResult(long creditMinor, long chargeMinor, long netMinor) {
+	public record ProrationResult(BigDecimal creditMinor, BigDecimal chargeMinor, BigDecimal netMinor) {
 	}
 }

@@ -106,7 +106,7 @@ class DunningServiceTest {
 
 	private Invoice pastDueInvoice(UUID invoiceId, UUID subscriptionId, OffsetDateTime at) {
 		Invoice invoice = new Invoice(subscriptionId, "INV-TEST", InvoiceType.SUBSCRIPTION,
-				"USD", 1000, 0, BigDecimal.ZERO, 1000, at, at.plusDays(30));
+				"USD", BigDecimal.valueOf(1000), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.valueOf(1000), at, at.plusDays(30));
 		ReflectionTestUtils.setField(invoice, "id", invoiceId);
 		invoice.finalizeInvoice(at);
 		invoice.markPastDue();
@@ -114,7 +114,7 @@ class DunningServiceTest {
 	}
 
 	private PaymentAttempt attempt(UUID invoiceId, OffsetDateTime at) {
-		PaymentAttempt attempt = new PaymentAttempt(invoiceId, 1000, "USD", PaymentStatus.FAILED, "failed");
+		PaymentAttempt attempt = new PaymentAttempt(invoiceId, BigDecimal.valueOf(1000), "USD", PaymentStatus.FAILED, "failed");
 		ReflectionTestUtils.setField(attempt, "attemptedAt", at);
 		return attempt;
 	}

@@ -17,6 +17,7 @@ import com.chebh.billing.tenant.domain.Tenant;
 import com.chebh.billing.tenant.domain.TenantStatus;
 import com.chebh.billing.tenant.repository.TenantRepository;
 import com.chebh.billing.tenant.web.dto.TenantCreateRequest;
+import com.chebh.billing.tenant.web.dto.TenantResponse;
 import com.chebh.billing.tenant.web.dto.TenantStatusUpdateRequest;
 import com.chebh.billing.tenant.web.dto.TenantUpdateRequest;
 
@@ -40,18 +41,19 @@ public class TenantService {
 	}
 
 	@Transactional
-	public Tenant create(TenantCreateRequest request, String idempotencyKey, String actor) {
+	public TenantResponse create(TenantCreateRequest request, String idempotencyKey, String actor) {
 		if (idempotencyKey == null) {
-			return createTenant(request);
+			return TenantResponse.from(createTenant(request));
 		}
 		var existing = provisioningIdempotencyService.reserveOrLoad(
 				idempotencyKey, actor, requestFingerprint(request));
 		if (existing.isPresent()) {
-			return requireTenant(existing.get());
+			return provisioningIdempotencyService.originalResponse(existing.get(), TenantResponse.class);
 		}
 		Tenant tenant = createTenant(request);
-		provisioningIdempotencyService.complete(idempotencyKey, actor, tenant.getId());
-		return tenant;
+		TenantResponse response = TenantResponse.from(tenant);
+		provisioningIdempotencyService.complete(idempotencyKey, actor, tenant.getId(), response);
+		return response;
 	}
 
 	private Tenant createTenant(TenantCreateRequest request) {

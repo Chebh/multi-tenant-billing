@@ -15,6 +15,7 @@ import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.tenant.domain.Tenant;
 import com.chebh.billing.tenant.repository.TenantRepository;
 import com.chebh.billing.tenant.web.dto.TenantCreateRequest;
+import com.chebh.billing.tenant.web.dto.TenantResponse;
 
 class TenantServiceTest {
 
@@ -28,13 +29,14 @@ class TenantServiceTest {
 	@Test
 	void repeatedProvisioningReturnsTheOriginalTenant() {
 		UUID tenantId = UUID.randomUUID();
-		Tenant existingTenant = mock(Tenant.class);
+		TenantResponse existingTenant = mock(TenantResponse.class);
+		var reservation = new TenantProvisioningIdempotencyService.Reservation(tenantId, "snapshot");
 		TenantCreateRequest request = new TenantCreateRequest("Alpha", "alpha", "UTC", "USD");
 		when(idempotencyService.reserveOrLoad("tenant-once", "admin-sub", "5:Alpha5:alpha3:UTC3:USD"))
-				.thenReturn(Optional.of(tenantId));
-		when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(existingTenant));
+				.thenReturn(Optional.of(reservation));
+		when(idempotencyService.originalResponse(reservation, TenantResponse.class)).thenReturn(existingTenant);
 
-		Tenant result = service.create(request, "tenant-once", "admin-sub");
+		TenantResponse result = service.create(request, "tenant-once", "admin-sub");
 
 		assertSame(existingTenant, result);
 		verify(tenantRepository, never()).saveAndFlush(org.mockito.ArgumentMatchers.any(Tenant.class));
@@ -43,6 +45,6 @@ class TenantServiceTest {
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 		verify(idempotencyService, never()).complete(
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-				org.mockito.ArgumentMatchers.any());
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 	}
 }

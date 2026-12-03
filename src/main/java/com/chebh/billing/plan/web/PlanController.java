@@ -45,7 +45,7 @@ public class PlanController {
 	public ResponseEntity<PlanResponse> create(
 			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
 			@Valid @RequestBody PlanRequest request) {
-		PlanResponse response = PlanResponse.from(planService.create(request, idempotencyKey));
+		PlanResponse response = planService.create(request, idempotencyKey);
 		return ResponseEntity.created(URI.create("/api/v1/plans/" + response.id())).body(response);
 	}
 

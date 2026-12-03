@@ -1,8 +1,11 @@
 package com.chebh.billing.plan.domain;
 
+import java.math.BigDecimal;
+
 import org.hibernate.annotations.SQLRestriction;
 
 import com.chebh.billing.shared.domain.BaseEntity;
+import com.chebh.billing.shared.util.MoneyUtils;
 
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -35,8 +38,8 @@ public class Plan extends BaseEntity {
 	@Column(name = "billing_interval", nullable = false, length = 32)
 	private PlanInterval billingInterval;
 
-	@Column(name = "amount_minor", nullable = false)
-	private long amountMinor;
+	@Column(name = "amount_minor", nullable = false, precision = 19, scale = 0)
+	private BigDecimal amountMinor;
 
 	@JdbcTypeCode(SqlTypes.CHAR)
 	@Column(nullable = false, length = 3, columnDefinition = "char(3)")
@@ -52,13 +55,13 @@ public class Plan extends BaseEntity {
 	}
 
 	public Plan(String name, String code, String description, PricingModel pricingModel,
-			PlanInterval billingInterval, long amountMinor, String currency, int trialDays) {
+			PlanInterval billingInterval, BigDecimal amountMinor, String currency, int trialDays) {
 		this.name = name;
 		this.code = code;
 		this.description = description;
 		this.pricingModel = pricingModel;
 		this.billingInterval = billingInterval;
-		this.amountMinor = amountMinor;
+		this.amountMinor = MoneyUtils.minorUnits(amountMinor);
 		this.currency = currency;
 		this.trialDays = trialDays;
 	}
@@ -83,7 +86,7 @@ public class Plan extends BaseEntity {
 		return billingInterval;
 	}
 
-	public long getAmountMinor() {
+	public BigDecimal getAmountMinor() {
 		return amountMinor;
 	}
 
@@ -100,13 +103,13 @@ public class Plan extends BaseEntity {
 	}
 
 	public void update(String name, String code, String description, PricingModel pricingModel,
-			PlanInterval billingInterval, long amountMinor, String currency, int trialDays) {
+			PlanInterval billingInterval, BigDecimal amountMinor, String currency, int trialDays) {
 		this.name = name;
 		this.code = code;
 		this.description = description;
 		this.pricingModel = pricingModel;
 		this.billingInterval = billingInterval;
-		this.amountMinor = amountMinor;
+		this.amountMinor = MoneyUtils.minorUnits(amountMinor);
 		this.currency = currency;
 		this.trialDays = trialDays;
 	}

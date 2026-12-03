@@ -67,9 +67,7 @@ public class UsageService {
 		var existing = idempotencyService.reserveOrLoad(
 				key, OPERATION, subscriptionId + ":" + request.quantity());
 		if (existing.isPresent()) {
-			return UsageRecordResponse.from(usageRecordRepository.findById(existing.get().resourceId())
-					.orElseThrow(() -> new IllegalStateException(
-							"Idempotency record references a missing usage record")));
+			return idempotencyService.originalResponse(existing.get(), UsageRecordResponse.class);
 		}
 
 		UUID tenantId = TenantContext.requireTenantId();
@@ -102,7 +100,8 @@ public class UsageService {
 		UsageRecord record = usageRecordRepository.saveAndFlush(
 				new UsageRecord(subscriptionId, request.quantity(), occurredAt, key));
 		auditLogService.record("usage.recorded", "usage_record", record.getId());
-		idempotencyService.complete(key, OPERATION, record.getId());
-		return UsageRecordResponse.from(record);
+		UsageRecordResponse response = UsageRecordResponse.from(record);
+		idempotencyService.complete(key, OPERATION, record.getId(), null, response);
+		return response;
 	}
 }

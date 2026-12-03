@@ -21,7 +21,6 @@ import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PricingModel;
 import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ErrorCode;
-import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
 import com.chebh.billing.subscription.domain.Subscription;
 import com.chebh.billing.webhook.domain.WebhookEventType;
@@ -54,15 +53,15 @@ public class InvoiceService {
 			case USAGE -> throw new BusinessException(ErrorCode.INVALID_STATE,
 					"Usage-based plans require usage metering, which is not enabled");
 		};
-		long recurringSubtotal = Math.multiplyExact(plan.getAmountMinor(), billedQuantity);
-		long deferredProration = subscription.getPendingProrationMinor();
-		long subtotal = Math.addExact(recurringSubtotal, deferredProration);
+		BigDecimal recurringSubtotal = plan.getAmountMinor().multiply(BigDecimal.valueOf(billedQuantity));
+		BigDecimal deferredProration = subscription.getPendingProrationMinor();
+		BigDecimal subtotal = recurringSubtotal.add(deferredProration);
 		BigDecimal taxPercentage = subscription.getTaxPercentage();
-		long tax = calculateTax(subtotal, taxPercentage);
+		BigDecimal tax = calculateTax(subtotal, taxPercentage);
 		Invoice invoice = create(subscription.getId(), InvoiceType.SUBSCRIPTION, plan.getCurrency(), subtotal, tax,
 				taxPercentage, billedQuantity, plan.getName() + " subscription",
 				subscription.getCurrentPeriodStart(), subscription.getCurrentPeriodEnd(), deferredProration);
-		if (deferredProration != 0) {
+		if (deferredProration.signum() != 0) {
 			subscription.clearPendingProration();
 		}
 		return invoice;
@@ -71,21 +70,21 @@ public class InvoiceService {
 	@Transactional
 	public Invoice createUsageInvoice(Subscription subscription, Plan plan, int quantity,
 			OffsetDateTime periodStart, OffsetDateTime periodEnd) {
-		long subtotal = Math.multiplyExact(plan.getAmountMinor(), quantity);
+		BigDecimal subtotal = plan.getAmountMinor().multiply(BigDecimal.valueOf(quantity));
 		BigDecimal taxPercentage = subscription.getTaxPercentage();
-		long tax = calculateTax(subtotal, taxPercentage);
+		BigDecimal tax = calculateTax(subtotal, taxPercentage);
 		return create(subscription.getId(), InvoiceType.SUBSCRIPTION, plan.getCurrency(), subtotal, tax,
 				taxPercentage, quantity, plan.getName() + " usage", periodStart, periodEnd);
 	}
 
 	@Transactional
 	public Optional<Invoice> createProrationInvoice(Subscription subscription, Plan plan,
-			long netMinor, OffsetDateTime periodStart, OffsetDateTime periodEnd) {
-		if (netMinor == 0) {
+			BigDecimal netMinor, OffsetDateTime periodStart, OffsetDateTime periodEnd) {
+		if (netMinor.signum() == 0) {
 			return Optional.empty();
 		}
 		BigDecimal taxPercentage = subscription.getTaxPercentage();
-		long tax = calculateTax(netMinor, taxPercentage);
+		BigDecimal tax = calculateTax(netMinor, taxPercentage);
 		Invoice invoice = create(subscription.getId(), InvoiceType.PRORATION, plan.getCurrency(),
 				netMinor, tax, taxPercentage, 1, "Proration for plan change to " + plan.getName(),
 				periodStart, periodEnd);
@@ -108,33 +107,33 @@ public class InvoiceService {
 		return invoiceLineRepository.findAllByInvoiceIdOrderByCreatedAtAsc(invoiceId);
 	}
 
-	private Invoice create(UUID subscriptionId, InvoiceType type, String currency, long subtotalMinor,
-			long taxMinor, BigDecimal taxPercentage, int quantity, String description,
+	private Invoice create(UUID subscriptionId, InvoiceType type, String currency, BigDecimal subtotalMinor,
+			BigDecimal taxMinor, BigDecimal taxPercentage, int quantity, String description,
 			OffsetDateTime periodStart, OffsetDateTime periodEnd) {
 		return create(subscriptionId, type, currency, subtotalMinor, taxMinor, taxPercentage,
-				quantity, description, periodStart, periodEnd, 0);
+				quantity, description, periodStart, periodEnd, BigDecimal.ZERO);
 	}
 
-	private Invoice create(UUID subscriptionId, InvoiceType type, String currency, long subtotalMinor,
-			long taxMinor, BigDecimal taxPercentage, int quantity, String description,
-			OffsetDateTime periodStart, OffsetDateTime periodEnd, long deferredProration) {
+	private Invoice create(UUID subscriptionId, InvoiceType type, String currency, BigDecimal subtotalMinor,
+			BigDecimal taxMinor, BigDecimal taxPercentage, int quantity, String description,
+			OffsetDateTime periodStart, OffsetDateTime periodEnd, BigDecimal deferredProration) {
 		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 		Invoice invoice = new Invoice(subscriptionId, invoiceNumberService.nextNumber(), type, currency,
-				subtotalMinor, taxMinor, taxPercentage, Math.addExact(subtotalMinor, taxMinor),
+				subtotalMinor, taxMinor, taxPercentage, subtotalMinor.add(taxMinor),
 				now, now.plusDays(30));
 		invoice.finalizeInvoice(now);
 		Invoice saved = invoiceRepository.saveAndFlush(invoice);
-		long recurringSubtotal = Math.subtractExact(subtotalMinor, deferredProration);
+		BigDecimal recurringSubtotal = subtotalMinor.subtract(deferredProration);
 		invoiceLineRepository.save(new InvoiceLine(saved.getId(), description, quantity, recurringSubtotal,
 				periodStart, periodEnd));
-		if (deferredProration != 0) {
+		if (deferredProration.signum() != 0) {
 			invoiceLineRepository.save(new InvoiceLine(saved.getId(), "Deferred proration adjustment", 1,
 					deferredProration, periodStart, periodEnd));
 		}
 		webhookEventPublisher.enqueue(WebhookEventType.INVOICE_CREATED,
 				"{\"invoice_id\":\"" + saved.getId() + "\",\"total_minor\":" + saved.getTotalMinor() + "}");
 		auditLogService.record("invoice.created", "invoice", saved.getId());
-		if (saved.getTotalMinor() <= 0) {
+		if (saved.getTotalMinor().signum() <= 0) {
 			saved.markPaid(now);
 			webhookEventPublisher.enqueue(WebhookEventType.INVOICE_PAID,
 					"{\"invoice_id\":\"" + saved.getId() + "\"}");
@@ -143,10 +142,9 @@ public class InvoiceService {
 		return saved;
 	}
 
-	private long calculateTax(long amountMinor, BigDecimal percentage) {
-		return BigDecimal.valueOf(amountMinor).multiply(percentage)
-				.divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
-				.longValueExact();
+	private BigDecimal calculateTax(BigDecimal amountMinor, BigDecimal percentage) {
+		return amountMinor.multiply(percentage)
+				.divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP);
 	}
 
 }

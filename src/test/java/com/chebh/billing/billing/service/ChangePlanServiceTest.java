@@ -2,7 +2,6 @@ package com.chebh.billing.billing.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -32,6 +31,7 @@ import com.chebh.billing.subscription.domain.SubscriptionStatus;
 import com.chebh.billing.subscription.service.SubscriptionService;
 import com.chebh.billing.subscription.web.dto.ChangePlanRequest;
 import com.chebh.billing.subscription.web.dto.QuantityUpdateRequest;
+import com.chebh.billing.subscription.web.dto.SubscriptionResponse;
 import com.chebh.billing.tenant.service.TenantService;
 import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
@@ -59,25 +59,20 @@ class ChangePlanServiceTest {
 		UUID subscriptionId = UUID.randomUUID();
 		UUID planId = UUID.randomUUID();
 		UUID invoiceId = UUID.randomUUID();
-		Subscription subscription = mock(Subscription.class);
-		SubscriptionItem item = mock(SubscriptionItem.class);
+		var reservation = new IdempotencyService.Reservation(subscriptionId, invoiceId, "snapshot");
+		var original = new SubscriptionResponse(subscriptionId, planId, 4, null, null, null, null, false, invoiceId);
 		TenantContext.setTenantId(tenantId);
 		when(idempotencyService.normalizeKey("quantity-once")).thenReturn("quantity-once");
 		when(idempotencyService.reserveOrLoad("quantity-once", "subscription_quantity_update",
-				subscriptionId + ":4:true")).thenReturn(Optional.of(
-						new IdempotencyService.Reservation(subscriptionId, invoiceId)));
-		when(subscriptionService.requireSubscription(subscriptionId)).thenReturn(subscription);
-		when(subscriptionService.requireItem(subscriptionId)).thenReturn(item);
-		when(subscription.getId()).thenReturn(subscriptionId);
-		when(item.getPlanId()).thenReturn(planId);
-		when(item.getQuantity()).thenReturn(4);
+				subscriptionId + ":4:true")).thenReturn(Optional.of(reservation));
+		when(idempotencyService.originalResponse(reservation, SubscriptionResponse.class)).thenReturn(original);
 
 		var response = service.updateQuantity(subscriptionId, new QuantityUpdateRequest(4, true), "quantity-once");
 
 		assertEquals(subscriptionId, response.id());
 		assertEquals(invoiceId, response.invoiceId());
 		verify(subscriptionService, never()).requireActivePlan(any());
-		verify(invoiceService, never()).createProrationInvoice(any(), any(), anyLong(), any(), any());
+		verify(invoiceService, never()).createProrationInvoice(any(), any(), any(), any(), any());
 	}
 
 	@Test
@@ -99,22 +94,23 @@ class ChangePlanServiceTest {
 		when(subscriptionService.requirePlan(oldPlanId)).thenReturn(oldPlan);
 		when(oldPlan.getPricingModel()).thenReturn(PricingModel.FLAT);
 		when(newPlan.getPricingModel()).thenReturn(PricingModel.FLAT);
-		when(oldPlan.getAmountMinor()).thenReturn(1_000L);
-		when(newPlan.getAmountMinor()).thenReturn(2_000L);
+		when(oldPlan.getAmountMinor()).thenReturn(BigDecimal.valueOf(1_000));
+		when(newPlan.getAmountMinor()).thenReturn(BigDecimal.valueOf(2_000));
 		when(oldPlan.getBillingInterval()).thenReturn(PlanInterval.MONTHLY);
 		when(newPlan.getBillingInterval()).thenReturn(PlanInterval.MONTHLY);
 		when(oldPlan.getCurrency()).thenReturn("USD");
 		when(newPlan.getCurrency()).thenReturn("USD");
 		when(newPlan.getName()).thenReturn("Pro");
-		when(prorationService.calculate(eq(1_000L), eq(1), eq(2_000L), eq(1),
-				any(), any(), any())).thenReturn(new ProrationService.ProrationResult(500, 1_000, 500));
-		when(invoiceService.createProrationInvoice(any(), any(), anyLong(), any(), any()))
+		when(prorationService.calculate(eq(BigDecimal.valueOf(1_000)), eq(1), eq(BigDecimal.valueOf(2_000)), eq(1),
+				any(), any(), any())).thenReturn(new ProrationService.ProrationResult(
+						BigDecimal.valueOf(500), BigDecimal.valueOf(1_000), BigDecimal.valueOf(500)));
+		when(invoiceService.createProrationInvoice(any(), any(), any(), any(), any()))
 				.thenReturn(Optional.empty());
 
 		service.changePlan(subscriptionId, new ChangePlanRequest(newPlanId, 20, true));
 
 		verify(prorationService).calculate(
-				eq(1_000L), eq(1), eq(2_000L), eq(1), any(), any(), any());
+				eq(BigDecimal.valueOf(1_000)), eq(1), eq(BigDecimal.valueOf(2_000)), eq(1), any(), any(), any());
 	}
 
 	@Test
@@ -136,18 +132,19 @@ class ChangePlanServiceTest {
 		when(subscriptionService.requirePlan(oldPlanId)).thenReturn(oldPlan);
 		when(oldPlan.getPricingModel()).thenReturn(PricingModel.FLAT);
 		when(newPlan.getPricingModel()).thenReturn(PricingModel.FLAT);
-		when(oldPlan.getAmountMinor()).thenReturn(1_000L);
-		when(newPlan.getAmountMinor()).thenReturn(2_000L);
+		when(oldPlan.getAmountMinor()).thenReturn(BigDecimal.valueOf(1_000));
+		when(newPlan.getAmountMinor()).thenReturn(BigDecimal.valueOf(2_000));
 		when(oldPlan.getBillingInterval()).thenReturn(PlanInterval.MONTHLY);
 		when(newPlan.getBillingInterval()).thenReturn(PlanInterval.MONTHLY);
 		when(oldPlan.getCurrency()).thenReturn("USD");
 		when(newPlan.getCurrency()).thenReturn("USD");
-		when(prorationService.calculate(eq(1_000L), eq(1), eq(2_000L), eq(1),
-				any(), any(), any())).thenReturn(new ProrationService.ProrationResult(500, 1_000, 500));
+		when(prorationService.calculate(eq(BigDecimal.valueOf(1_000)), eq(1), eq(BigDecimal.valueOf(2_000)), eq(1),
+				any(), any(), any())).thenReturn(new ProrationService.ProrationResult(
+						BigDecimal.valueOf(500), BigDecimal.valueOf(1_000), BigDecimal.valueOf(500)));
 
 		service.changePlan(subscriptionId, new ChangePlanRequest(newPlanId, 20, false));
 
-		assertEquals(500, subscription.getPendingProrationMinor());
-		verify(invoiceService, never()).createProrationInvoice(any(), any(), anyLong(), any(), any());
+		assertEquals(BigDecimal.valueOf(500), subscription.getPendingProrationMinor());
+		verify(invoiceService, never()).createProrationInvoice(any(), any(), any(), any(), any());
 	}
 }

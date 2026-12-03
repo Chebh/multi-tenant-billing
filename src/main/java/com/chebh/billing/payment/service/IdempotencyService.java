@@ -11,6 +11,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.cfg.DateTimeFeature;
+
 import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
@@ -19,13 +22,15 @@ import com.chebh.billing.shared.security.TenantContext;
 @Service
 public class IdempotencyService {
 
-	public record Reservation(UUID resourceId, UUID relatedResourceId) {
+	public record Reservation(UUID resourceId, UUID relatedResourceId, String responseBody) {
 	}
 
 	private final JdbcTemplate jdbcTemplate;
+	private final ObjectMapper objectMapper;
 
-	public IdempotencyService(JdbcTemplate jdbcTemplate) {
+	public IdempotencyService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
 		this.jdbcTemplate = jdbcTemplate;
+		this.objectMapper = objectMapper;
 	}
 
 	public String normalizeKey(String key) {
@@ -52,7 +57,7 @@ public class IdempotencyService {
 				""", UUID.randomUUID(), tenantId, operation, key, hash);
 
 		return jdbcTemplate.queryForObject("""
-				SELECT request_hash, resource_id, related_resource_id
+				SELECT request_hash, resource_id, related_resource_id, response_body
 				FROM idempotency_records
 				WHERE tenant_id = ? AND operation = ? AND idempotency_key = ?
 				""", (result, row) -> {
@@ -66,23 +71,33 @@ public class IdempotencyService {
 			return resourceId == null
 					? Optional.empty()
 					: Optional.of(new Reservation(resourceId,
-							result.getObject("related_resource_id", UUID.class)));
+							result.getObject("related_resource_id", UUID.class),
+							result.getString("response_body")));
 		}, tenantId, operation, key);
 	}
 
 	@Transactional
-	public void complete(String key, String operation, UUID resourceId) {
-		complete(key, operation, resourceId, null);
+	public <T> T originalResponse(Reservation reservation, Class<T> responseType) {
+		if (reservation.responseBody() == null) {
+			throw new ConflictException(ErrorCode.INVALID_STATE,
+					"The original response is unavailable for this idempotency key");
+		}
+		return objectMapper.readerFor(responseType)
+				.without(DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
+				.readValue(reservation.responseBody());
 	}
 
 	@Transactional
-	public void complete(String key, String operation, UUID resourceId, UUID relatedResourceId) {
+	public void complete(String key, String operation, UUID resourceId, UUID relatedResourceId, Object response) {
 		UUID tenantId = TenantContext.requireTenantId();
-		jdbcTemplate.update("""
+		int updated = jdbcTemplate.update("""
 				UPDATE idempotency_records
-				SET resource_id = ?, related_resource_id = ?, updated_at = now()
-				WHERE tenant_id = ? AND operation = ? AND idempotency_key = ?
-				""", resourceId, relatedResourceId, tenantId, operation, key);
+				SET resource_id = ?, related_resource_id = ?, response_body = ?, updated_at = now()
+				WHERE tenant_id = ? AND operation = ? AND idempotency_key = ? AND resource_id IS NULL
+				""", resourceId, relatedResourceId, objectMapper.writeValueAsString(response), tenantId, operation, key);
+		if (updated != 1) {
+			throw new IllegalStateException("Idempotency reservation was not completed");
+		}
 	}
 
 	private String sha256(String value) {

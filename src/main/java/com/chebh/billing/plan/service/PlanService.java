@@ -11,6 +11,7 @@ import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.repository.PlanRepository;
 import com.chebh.billing.plan.web.dto.PlanRequest;
+import com.chebh.billing.plan.web.dto.PlanResponse;
 import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
@@ -64,20 +65,21 @@ public class PlanService {
 	}
 
 	@Transactional
-	public Plan create(PlanRequest request, String idempotencyKey) {
+	public PlanResponse create(PlanRequest request, String idempotencyKey) {
 		String key = idempotencyService.normalizeKey(idempotencyKey);
 		if (key == null) {
-			return create(request);
+			return PlanResponse.from(create(request));
 		}
 		String operation = "plan_create";
 		var existing = idempotencyService.reserveOrLoad(key, operation, requestFingerprint(request));
 		if (existing.isPresent()) {
 			tenantService.requireActive(TenantContext.requireTenantId());
-			return requirePlan(existing.get().resourceId());
+			return idempotencyService.originalResponse(existing.get(), PlanResponse.class);
 		}
 		Plan plan = create(request);
-		idempotencyService.complete(key, operation, plan.getId());
-		return plan;
+		PlanResponse response = PlanResponse.from(plan);
+		idempotencyService.complete(key, operation, plan.getId(), null, response);
+		return response;
 	}
 
 	@Transactional
@@ -114,7 +116,7 @@ public class PlanService {
 	private String requestFingerprint(PlanRequest request) {
 		return field(request.name()) + field(request.code()) + field(request.description())
 				+ field(request.pricingModel().name()) + field(request.billingInterval().name())
-				+ field(Long.toString(request.amountMinor())) + field(request.currency())
+				+ field(request.amountMinor().toPlainString()) + field(request.currency())
 				+ field(Integer.toString(request.trialDays()));
 	}
 

@@ -52,7 +52,7 @@ class InvoiceServiceTest {
 
 		ArgumentCaptor<InvoiceLine> line = ArgumentCaptor.forClass(InvoiceLine.class);
 		verify(invoiceLineRepository).save(line.capture());
-		assertEquals(1_000, invoice.getSubtotalMinor());
+		assertEquals(BigDecimal.valueOf(1_000), invoice.getSubtotalMinor());
 		assertEquals(1, line.getValue().getQuantity());
 	}
 
@@ -67,8 +67,23 @@ class InvoiceServiceTest {
 
 		ArgumentCaptor<InvoiceLine> line = ArgumentCaptor.forClass(InvoiceLine.class);
 		verify(invoiceLineRepository).save(line.capture());
-		assertEquals(5_000, invoice.getSubtotalMinor());
+		assertEquals(BigDecimal.valueOf(5_000), invoice.getSubtotalMinor());
 		assertEquals(5, line.getValue().getQuantity());
+	}
+
+	@Test
+	void roundsTaxAtHalfMinorUnitUp() {
+		when(invoiceNumberService.nextNumber()).thenReturn("INV-ACME-000001");
+		when(invoiceRepository.saveAndFlush(any(Invoice.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+		Subscription subscription = new Subscription(
+				SubscriptionStatus.ACTIVE, now, now.plusDays(30), null, new BigDecimal("0.05"));
+
+		Invoice invoice = service.createSubscriptionInvoice(subscription, plan(PricingModel.FLAT), 1);
+
+		assertEquals(BigDecimal.ONE, invoice.getTaxMinor());
+		assertEquals(BigDecimal.valueOf(1001), invoice.getTotalMinor());
 	}
 
 	@Test
@@ -77,20 +92,20 @@ class InvoiceServiceTest {
 		when(invoiceRepository.saveAndFlush(any(Invoice.class)))
 				.thenAnswer(invocation -> invocation.getArgument(0));
 		Subscription subscription = subscription();
-		subscription.addPendingProration(500);
+		subscription.addPendingProration(BigDecimal.valueOf(500));
 
 		Invoice invoice = service.createSubscriptionInvoice(
 				subscription, plan(PricingModel.PER_SEAT), 3);
 
 		ArgumentCaptor<InvoiceLine> line = ArgumentCaptor.forClass(InvoiceLine.class);
 		verify(invoiceLineRepository, times(2)).save(line.capture());
-		assertEquals(3_500, invoice.getSubtotalMinor());
+		assertEquals(BigDecimal.valueOf(3_500), invoice.getSubtotalMinor());
 		assertEquals(3, line.getAllValues().get(0).getQuantity());
-		assertEquals(3_000, line.getAllValues().get(0).getAmountMinor());
+		assertEquals(BigDecimal.valueOf(3_000), line.getAllValues().get(0).getAmountMinor());
 		assertEquals("Deferred proration adjustment", line.getAllValues().get(1).getDescription());
 		assertEquals(1, line.getAllValues().get(1).getQuantity());
-		assertEquals(500, line.getAllValues().get(1).getAmountMinor());
-		assertEquals(0, subscription.getPendingProrationMinor());
+		assertEquals(BigDecimal.valueOf(500), line.getAllValues().get(1).getAmountMinor());
+		assertEquals(BigDecimal.ZERO, subscription.getPendingProrationMinor());
 	}
 
 	@Test
@@ -108,12 +123,12 @@ class InvoiceServiceTest {
 		when(invoiceRepository.saveAndFlush(any(Invoice.class)))
 				.thenAnswer(invocation -> invocation.getArgument(0));
 		Subscription subscription = subscription();
-		subscription.addPendingProration(-4_000);
+		subscription.addPendingProration(BigDecimal.valueOf(-4_000));
 
 		Invoice invoice = service.createSubscriptionInvoice(
 				subscription, plan(PricingModel.PER_SEAT), 3);
 
-		assertEquals(-1_000, invoice.getTotalMinor());
+		assertEquals(BigDecimal.valueOf(-1_000), invoice.getTotalMinor());
 		assertEquals(InvoiceStatus.PAID, invoice.getStatus());
 	}
 
@@ -123,6 +138,6 @@ class InvoiceServiceTest {
 	}
 
 	private Plan plan(PricingModel pricingModel) {
-		return new Plan("Starter", "STARTER", null, pricingModel, PlanInterval.MONTHLY, 1_000, "USD", 0);
+		return new Plan("Starter", "STARTER", null, pricingModel, PlanInterval.MONTHLY, BigDecimal.valueOf(1_000), "USD", 0);
 	}
 }

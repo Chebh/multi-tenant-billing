@@ -95,12 +95,10 @@ public class ChangePlanService {
 		var existing = idempotencyService.reserveOrLoad(key, operation, requestFingerprint);
 		if (existing.isPresent()) {
 			tenantService.requireActive(TenantContext.requireTenantId());
-			Subscription subscription = subscriptionService.requireSubscription(subscriptionId);
-			SubscriptionItem item = subscriptionService.requireItem(subscriptionId);
-			return SubscriptionResponse.from(subscription, item, existing.get().relatedResourceId());
+			return idempotencyService.originalResponse(existing.get(), SubscriptionResponse.class);
 		}
 		SubscriptionResponse response = action.get();
-		idempotencyService.complete(key, operation, subscriptionId, response.invoiceId());
+		idempotencyService.complete(key, operation, subscriptionId, response.invoiceId(), response);
 		return response;
 	}
 

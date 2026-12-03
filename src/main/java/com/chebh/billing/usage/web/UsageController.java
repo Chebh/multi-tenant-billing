@@ -15,6 +15,7 @@ import com.chebh.billing.usage.service.UsageService;
 import com.chebh.billing.usage.web.dto.UsageRecordRequest;
 import com.chebh.billing.usage.web.dto.UsageRecordResponse;
 
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 
 @RestController
@@ -30,6 +31,7 @@ public class UsageController {
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public UsageRecordResponse record(@PathVariable UUID subscriptionId,
+			@Parameter(required = true, description = "Required idempotency key for this usage record")
 			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
 			@Valid @RequestBody UsageRecordRequest request) {
 		return usageService.record(subscriptionId, request, idempotencyKey);

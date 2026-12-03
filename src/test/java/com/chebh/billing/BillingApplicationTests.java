@@ -5,26 +5,37 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.hamcrest.Matchers.is;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Duration;
+import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import com.sun.net.httpserver.HttpServer;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
@@ -45,6 +56,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PlanInterval;
 import com.chebh.billing.plan.domain.PricingModel;
@@ -58,6 +72,10 @@ import com.chebh.billing.billing.service.RenewalService;
 import com.chebh.billing.webhook.service.OutboxDispatcher;
 import com.chebh.billing.webhook.service.WebhookSecretCipher;
 import com.chebh.billing.webhook.service.WebhookSecretEncryptionRunner;
+import com.chebh.billing.webhook.service.WebhookDeliveryService;
+import com.chebh.billing.webhook.service.WebhookSigner;
+import com.chebh.billing.webhook.service.WebhookUrlValidator;
+import com.chebh.billing.webhook.repository.WebhookDeliveryRepository;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -106,7 +124,16 @@ class BillingApplicationTests {
 	private WebhookEndpointRepository webhookEndpointRepository;
 
 	@Autowired
+	private WebhookDeliveryRepository webhookDeliveryRepository;
+
+	@Autowired
+	private WebhookSigner webhookSigner;
+
+	@Autowired
 	private MockMvc mockMvc;
+
+	@Autowired
+	private ObjectMapper objectMapper;
 
 	@Autowired
 	private RenewalJob renewalJob;
@@ -136,7 +163,7 @@ class BillingApplicationTests {
 			TenantContext.setTenantId(firstTenant);
 			planId = transactionTemplate.execute(status -> planRepository.saveAndFlush(
 					new Plan("Private plan", "PRIVATE", null, PricingModel.FLAT,
-							PlanInterval.MONTHLY, 1000, "USD", 0)).getId());
+							PlanInterval.MONTHLY, BigDecimal.valueOf(1000), "USD", 0)).getId());
 		} finally {
 			TenantContext.clear();
 		}
@@ -189,6 +216,12 @@ class BillingApplicationTests {
 		assertEquals(1, jdbc.queryForObject(
 				"SELECT count(*) FROM flyway_schema_history WHERE version = '12' AND success",
 				Integer.class));
+		assertEquals(1, jdbc.queryForObject(
+				"SELECT count(*) FROM flyway_schema_history WHERE version = '13' AND success",
+				Integer.class));
+		assertEquals(1, jdbc.queryForObject(
+				"SELECT count(*) FROM flyway_schema_history WHERE version = '14' AND success",
+				Integer.class));
 		assertEquals(14, jdbc.queryForObject(
 				"SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() "
 						+ "AND table_name IN ('tenants', 'plans', 'subscriptions', 'subscription_items', "
@@ -206,6 +239,44 @@ class BillingApplicationTests {
 						+ "OR (table_name = 'webhook_deliveries' AND column_name = 'source_event_id') "
 						+ "OR (table_name = 'usage_records' AND column_name IN ('quantity', 'invoice_id')))",
 				Integer.class));
+		assertEquals(7, jdbc.queryForObject(
+				"SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() "
+						+ "AND data_type = 'numeric' AND numeric_precision = 19 AND numeric_scale = 0 "
+						+ "AND ((table_name IN ('plans', 'invoice_lines', 'payment_attempts') AND column_name = 'amount_minor') "
+						+ "OR (table_name = 'subscriptions' AND column_name = 'pending_proration_minor') "
+						+ "OR (table_name = 'invoices' AND column_name IN ('subtotal_minor', 'tax_minor', 'total_minor')))",
+				Integer.class));
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void upgradesExistingMoneyWithoutChangingValues() {
+		Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+				.schemas("upgrade_v13").target("13").load().migrate();
+		UUID tenant = UUID.randomUUID();
+		UUID plan = UUID.randomUUID();
+		UUID subscription = UUID.randomUUID();
+		UUID invoice = UUID.randomUUID();
+		jdbc.update("INSERT INTO upgrade_v13.tenants (id, name, slug, status) VALUES (?, 'Upgrade', 'upgrade', 'active')", tenant);
+		jdbc.update("INSERT INTO upgrade_v13.plans (id, tenant_id, name, code, pricing_model, billing_interval, amount_minor, currency) "
+				+ "VALUES (?, ?, 'Plan', 'UPGRADE', 'flat', 'monthly', 1234567, 'USD')", plan, tenant);
+		jdbc.update("INSERT INTO upgrade_v13.subscriptions (id, tenant_id, status, current_period_start, current_period_end, pending_proration_minor) "
+				+ "VALUES (?, ?, 'active', now(), now() + interval '1 month', -125)", subscription, tenant);
+		jdbc.update("INSERT INTO upgrade_v13.invoices (id, tenant_id, subscription_id, invoice_number, status, invoice_type, currency, subtotal_minor, tax_minor, total_minor) "
+				+ "VALUES (?, ?, ?, 'UPGRADE-1', 'open', 'regular', 'USD', 1234567, 250, 1234817)", invoice, tenant, subscription);
+		jdbc.update("INSERT INTO upgrade_v13.invoice_lines (id, tenant_id, invoice_id, description, quantity, amount_minor) "
+				+ "VALUES (?, ?, ?, 'Credit', 1, -125)", UUID.randomUUID(), tenant, invoice);
+		jdbc.update("INSERT INTO upgrade_v13.payment_attempts (id, tenant_id, invoice_id, status, amount_minor, currency) "
+				+ "VALUES (?, ?, ?, 'failed', 1234817, 'USD')", UUID.randomUUID(), tenant, invoice);
+		Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+				.schemas("upgrade_v13").target("14").load().migrate();
+		assertEquals(new BigDecimal("1234567"), jdbc.queryForObject("SELECT amount_minor FROM upgrade_v13.plans WHERE id = ?", BigDecimal.class, plan));
+		assertEquals(new BigDecimal("-125"), jdbc.queryForObject("SELECT pending_proration_minor FROM upgrade_v13.subscriptions WHERE id = ?", BigDecimal.class, subscription));
+		assertEquals(new BigDecimal("1234567"), jdbc.queryForObject("SELECT subtotal_minor FROM upgrade_v13.invoices WHERE id = ?", BigDecimal.class, invoice));
+		assertEquals(new BigDecimal("250"), jdbc.queryForObject("SELECT tax_minor FROM upgrade_v13.invoices WHERE id = ?", BigDecimal.class, invoice));
+		assertEquals(new BigDecimal("1234817"), jdbc.queryForObject("SELECT total_minor FROM upgrade_v13.invoices WHERE id = ?", BigDecimal.class, invoice));
+		assertEquals(new BigDecimal("-125"), jdbc.queryForObject("SELECT amount_minor FROM upgrade_v13.invoice_lines WHERE invoice_id = ?", BigDecimal.class, invoice));
+		assertEquals(new BigDecimal("1234817"), jdbc.queryForObject("SELECT amount_minor FROM upgrade_v13.payment_attempts WHERE invoice_id = ?", BigDecimal.class, invoice));
 	}
 
 	@Test
@@ -246,22 +317,23 @@ class BillingApplicationTests {
 				{"name":"Flow tenant","slug":"%s","timezone":"UTC","currency":"USD"}
 				""".formatted(firstSlug);
 
-		mockMvc.perform(post("/api/v1/tenants")
+		MvcResult firstTenantResult = mockMvc.perform(post("/api/v1/tenants")
 				.servletPath("/api/v1/tenants")
 				.with(adminJwt("integration-admin"))
 				.header("Idempotency-Key", "tenant-" + suffix)
 				.contentType("application/json")
 				.content(firstTenantJson))
 				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.slug", is(firstSlug)));
+				.andExpect(jsonPath("$.slug", is(firstSlug))).andReturn();
 
 		UUID firstTenant = tenantId(firstSlug);
+		jdbc.update("UPDATE tenants SET name = 'Changed tenant' WHERE id = ?", firstTenant);
 		MvcResult webhookResult = mockMvc.perform(post("/api/v1/webhooks")
 				.with(tenantJwt(firstTenant))
 				.header("X-Tenant-ID", firstTenant)
 				.contentType("application/json")
 				.content("""
-						{"url":"https://8.8.8.8/webhook","events":["INVOICE_PAID"],"maxAttempts":4}
+						{"url":"https://8.8.8.8/webhook","events":["INVOICE_PAID","DUNNING_STARTED"],"maxAttempts":4}
 						"""))
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.signingSecret").exists())
@@ -280,23 +352,43 @@ class BillingApplicationTests {
 				"SELECT signing_secret FROM webhook_endpoints WHERE id = ?", String.class, endpointId);
 		assertTrue(upgradedSecret.startsWith("enc:v1:"));
 		assertEquals("legacy-signing-secret", webhookSecretCipher.decrypt(upgradedSecret));
-		mockMvc.perform(post("/api/v1/tenants")
+		MvcResult replayTenantResult = mockMvc.perform(post("/api/v1/tenants")
 				.servletPath("/api/v1/tenants")
 				.with(adminJwt("integration-admin"))
 				.header("Idempotency-Key", "tenant-" + suffix)
 				.contentType("application/json")
 				.content(firstTenantJson))
-				.andExpect(status().isCreated());
+				.andExpect(status().isCreated()).andReturn();
+		assertEquals(firstTenantResult.getResponse().getContentAsString(),
+				replayTenantResult.getResponse().getContentAsString());
+		mockMvc.perform(post("/api/v1/tenants").servletPath("/api/v1/tenants")
+				.with(adminJwt("integration-admin")).header("Idempotency-Key", "tenant-" + suffix)
+				.contentType("application/json").content(firstTenantJson.replace("Flow tenant", "Another tenant")))
+				.andExpect(status().isConflict());
 		assertEquals(1, jdbc.queryForObject(
 				"SELECT count(*) FROM tenants WHERE slug = ?", Integer.class, firstSlug));
 
 		mockMvc.perform(get("/api/v1/plans")
 				.header("X-Tenant-ID", firstTenant))
-				.andExpect(status().isUnauthorized());
+				.andExpect(status().isUnauthorized())
+				.andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+				.andExpect(jsonPath("$.status", is(401)))
+				.andExpect(jsonPath("$.detail").exists());
+		mockMvc.perform(post("/api/v1/plans")
+				.with(tenantJwt(firstTenant))
+				.header("X-Tenant-ID", firstTenant)
+				.contentType("application/json")
+				.content("{"))
+				.andExpect(status().isBadRequest())
+				.andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+				.andExpect(jsonPath("$.status", is(400)))
+				.andExpect(jsonPath("$.detail").exists());
 		mockMvc.perform(get("/api/v1/plans")
 				.with(tenantJwt(UUID.randomUUID()))
 				.header("X-Tenant-ID", firstTenant))
-				.andExpect(status().isForbidden());
+				.andExpect(status().isForbidden())
+				.andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+				.andExpect(jsonPath("$.status", is(403)));
 
 		String planCode = "FLOW_" + suffix.substring(0, 8).toUpperCase();
 		mockMvc.perform(post("/api/v1/plans")
@@ -323,14 +415,24 @@ class BillingApplicationTests {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status", is("OPEN")))
 				.andExpect(jsonPath("$.totalMinor", is(2500)));
-		mockMvc.perform(post("/api/v1/invoices/{id}/payment-attempts", paidInvoice)
+		MvcResult firstPayment = mockMvc.perform(post("/api/v1/invoices/{id}/payment-attempts", paidInvoice)
 				.with(tenantJwt(firstTenant))
 				.header("X-Tenant-ID", firstTenant)
 				.header("Idempotency-Key", "pay-" + suffix)
 				.contentType("application/json")
 				.content("{\"succeed\":true}"))
 				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.status", is("SUCCEEDED")));
+				.andExpect(jsonPath("$.status", is("SUCCEEDED"))).andReturn();
+		MvcResult replayPayment = mockMvc.perform(post("/api/v1/invoices/{id}/payment-attempts", paidInvoice)
+				.with(tenantJwt(firstTenant)).header("X-Tenant-ID", firstTenant)
+				.header("Idempotency-Key", "pay-" + suffix).contentType("application/json")
+				.content("{\"succeed\":true}")).andExpect(status().isCreated()).andReturn();
+		assertEquals(firstPayment.getResponse().getContentAsString(), replayPayment.getResponse().getContentAsString());
+		mockMvc.perform(post("/api/v1/invoices/{id}/payment-attempts", paidInvoice)
+				.with(tenantJwt(firstTenant)).header("X-Tenant-ID", firstTenant)
+				.header("Idempotency-Key", "pay-" + suffix).contentType("application/json")
+				.content("{\"succeed\":false}")).andExpect(status().isConflict());
+		assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM payment_attempts WHERE invoice_id = ?", Integer.class, paidInvoice));
 		mockMvc.perform(get("/api/v1/invoices/{id}", paidInvoice)
 				.with(tenantJwt(firstTenant))
 				.header("X-Tenant-ID", firstTenant))
@@ -351,6 +453,7 @@ class BillingApplicationTests {
 				"SELECT count(*) FROM webhook_deliveries WHERE tenant_id = ? AND endpoint_id = ? "
 						+ "AND event_type = 'invoice.paid' AND source_event_id IS NOT NULL",
 				Integer.class, firstTenant, endpointId));
+		assertSignedDeliveryReceived(firstTenant, endpointId, "invoice.paid");
 
 		UUID failedSubscription = createSubscription(firstTenant, planId, "failed-" + suffix);
 		UUID failedInvoice = invoiceId(failedSubscription);
@@ -372,6 +475,13 @@ class BillingApplicationTests {
 				.header("X-Tenant-ID", firstTenant))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status", is("PAST_DUE")));
+		TenantContext.setTenantId(firstTenant);
+		try {
+			assertTrue(outboxDispatcher.dispatchPending() > 0);
+		} finally {
+			TenantContext.clear();
+		}
+		assertSignedDeliveryReceived(firstTenant, endpointId, "dunning.started");
 
 		String secondSlug = "other-" + suffix.substring(0, 8);
 		mockMvc.perform(post("/api/v1/tenants")
@@ -393,7 +503,9 @@ class BillingApplicationTests {
 		mockMvc.perform(get("/api/v1/subscriptions/{id}", paidSubscription)
 				.header("Authorization", "Bearer " + token)
 				.header("X-Tenant-ID", secondTenant))
-				.andExpect(status().isNotFound());
+				.andExpect(status().isNotFound())
+				.andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+				.andExpect(jsonPath("$.status", is(404)));
 		mockMvc.perform(get("/api/v1/invoices/{id}", paidInvoice)
 				.header("Authorization", "Bearer " + token)
 				.header("X-Tenant-ID", secondTenant))
@@ -428,6 +540,89 @@ class BillingApplicationTests {
 		mac.init(new SecretKeySpec("01234567890123456789012345678901".getBytes(StandardCharsets.UTF_8),
 				"HmacSHA256"));
 		return input + "." + encoder.encodeToString(mac.doFinal(input.getBytes(StandardCharsets.UTF_8)));
+	}
+
+	private void assertSignedDeliveryReceived(UUID tenantId, UUID endpointId, String expectedEvent) throws Exception {
+		HttpServer receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		AtomicReference<String> body = new AtomicReference<>();
+		AtomicReference<String> signature = new AtomicReference<>();
+		AtomicReference<String> event = new AtomicReference<>();
+		receiver.createContext("/webhook", exchange -> {
+			body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			signature.set(exchange.getRequestHeaders().getFirst("X-Billing-Signature"));
+			event.set(exchange.getRequestHeaders().getFirst("X-Billing-Event"));
+			exchange.sendResponseHeaders(204, -1);
+			exchange.close();
+		});
+		receiver.start();
+		try (var client = HttpClients.createDefault()) {
+			String url = "http://127.0.0.1:" + receiver.getAddress().getPort() + "/webhook";
+			jdbc.update("UPDATE webhook_endpoints SET url = ? WHERE id = ?", url, endpointId);
+			WebhookUrlValidator validator = mock(WebhookUrlValidator.class);
+			when(validator.validate(url)).thenReturn(URI.create(url));
+			var deliveryService = new WebhookDeliveryService(webhookDeliveryRepository,
+					webhookEndpointRepository, webhookSigner, validator, webhookSecretCipher, client);
+			TenantContext.setTenantId(tenantId);
+			try {
+				Integer dispatched = transactionTemplate.execute(status -> deliveryService.dispatchDue());
+				assertEquals(1, dispatched);
+			} finally {
+				TenantContext.clear();
+			}
+			assertEquals(expectedEvent, event.get());
+			assertTrue(signature.get().startsWith("t="));
+			long timestamp = Long.parseLong(signature.get().split(",")[0].substring(2));
+			assertTrue(Math.abs(java.time.Instant.now().getEpochSecond() - timestamp) <= 300);
+			Mac mac = Mac.getInstance("HmacSHA256");
+			mac.init(new SecretKeySpec("legacy-signing-secret".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+			String digest = HexFormat.of().formatHex(mac.doFinal(
+					(timestamp + "." + body.get()).getBytes(StandardCharsets.UTF_8)));
+			assertEquals("t=" + timestamp + ",v1=" + digest, signature.get());
+		} finally {
+			receiver.stop(0);
+		}
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void openApiDocumentsEveryIdempotencyHeader() throws Exception {
+		String suffix = UUID.randomUUID().toString().substring(0, 8);
+		UUID tenantId = provisionTenant("docs-" + suffix, "docs-" + suffix);
+		String body = mockMvc.perform(get("/v3/api-docs")
+				.with(tenantJwt(tenantId))
+				.header("X-Tenant-ID", tenantId))
+				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+		JsonNode paths = objectMapper.readTree(body).path("paths");
+		String[][] operations = {
+				{"/api/v1/tenants", "post"},
+				{"/api/v1/plans", "post"},
+				{"/api/v1/subscriptions", "post"},
+				{"/api/v1/subscriptions/{id}/cancel", "patch"},
+				{"/api/v1/subscriptions/{id}/reactivate", "post"},
+				{"/api/v1/subscriptions/{id}/pause", "post"},
+				{"/api/v1/subscriptions/{id}/resume", "post"},
+				{"/api/v1/subscriptions/{id}/plan", "patch"},
+				{"/api/v1/subscriptions/{id}/quantity", "patch"},
+				{"/api/v1/subscriptions/{subscriptionId}/usage-records", "post"},
+				{"/api/v1/invoices/{invoiceId}/payment-attempts", "post"}
+		};
+		for (String[] operation : operations) {
+			JsonNode parameters = paths.path(operation[0]).path(operation[1]).path("parameters");
+			boolean found = false;
+			for (JsonNode parameter : parameters) {
+				if ("Idempotency-Key".equals(parameter.path("name").asString())
+						&& "header".equals(parameter.path("in").asString())) {
+					found = true;
+					if (operation[0].endsWith("/usage-records")) {
+						assertTrue(parameter.path("required").asBoolean());
+					}
+				}
+			}
+			assertTrue(found, "Missing Idempotency-Key for " + operation[1] + " " + operation[0]);
+		}
+		JsonNode conflictSchema = paths.path("/api/v1/plans").path("post").path("responses")
+				.path("409").path("content").path("application/problem+json").path("schema");
+		assertFalse(conflictSchema.isMissingNode(), "Plan conflict must document problem details");
 	}
 
 	@Test
@@ -465,6 +660,8 @@ class BillingApplicationTests {
 			MvcResult secondResult = second.get(30, TimeUnit.SECONDS);
 			assertEquals(201, firstResult.getResponse().getStatus());
 			assertEquals(201, secondResult.getResponse().getStatus());
+			assertEquals(firstResult.getResponse().getContentAsString(),
+					secondResult.getResponse().getContentAsString());
 			UUID planId = jdbc.queryForObject(
 					"SELECT id FROM plans WHERE tenant_id = ? AND code = ?",
 					(result, row) -> result.getObject(1, UUID.class), tenantId, code);
@@ -473,6 +670,16 @@ class BillingApplicationTests {
 					Integer.class, tenantId, code));
 			assertTrue(firstResult.getResponse().getContentAsString().contains(planId.toString()));
 			assertTrue(secondResult.getResponse().getContentAsString().contains(planId.toString()));
+			jdbc.update("UPDATE plans SET amount_minor = ? WHERE id = ?", 4700, planId);
+			MvcResult replay = mockMvc.perform(post("/api/v1/plans")
+					.with(tenantJwt(tenantId))
+					.header("X-Tenant-ID", tenantId)
+					.header("Idempotency-Key", key)
+					.contentType("application/json")
+					.content(request))
+					.andExpect(status().isCreated())
+					.andReturn();
+			assertEquals(firstResult.getResponse().getContentAsString(), replay.getResponse().getContentAsString());
 
 			mockMvc.perform(post("/api/v1/plans")
 					.with(tenantJwt(tenantId))
@@ -480,7 +687,10 @@ class BillingApplicationTests {
 					.header("Idempotency-Key", key)
 					.contentType("application/json")
 					.content(planRequest(code, 4300)))
-					.andExpect(status().isConflict());
+					.andExpect(status().isConflict())
+					.andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+					.andExpect(jsonPath("$.status", is(409)))
+					.andExpect(jsonPath("$.detail").exists());
 		} finally {
 			executor.shutdownNow();
 		}
@@ -495,6 +705,8 @@ class BillingApplicationTests {
 		String code = "RENEW_" + suffix.substring(0, 8).toUpperCase();
 		UUID planId = createPlan(tenantId, code, "renew-plan-" + suffix);
 		UUID subscriptionId = createSubscription(tenantId, planId, "renew-sub-" + suffix);
+		jdbc.update("UPDATE plans SET pricing_model = 'per_seat' WHERE id = ?", planId);
+		jdbc.update("UPDATE subscription_items SET quantity = 3 WHERE subscription_id = ?", subscriptionId);
 		jdbc.update("UPDATE subscriptions SET current_period_start = now() - interval '2 months', "
 				+ "current_period_end = now() - interval '1 minute' WHERE id = ?", subscriptionId);
 		assertEquals(1, jdbc.queryForObject(
@@ -533,9 +745,49 @@ class BillingApplicationTests {
 			assertEquals(2, jdbc.queryForObject(
 					"SELECT count(*) FROM invoices WHERE subscription_id = ?",
 					Integer.class, subscriptionId));
+			assertEquals(1, jdbc.queryForObject(
+					"SELECT count(*) FROM invoices WHERE subscription_id = ? AND subtotal_minor = 9000",
+					Integer.class, subscriptionId));
+			assertEquals(1, jdbc.queryForObject(
+					"SELECT count(*) FROM payment_attempts WHERE invoice_id IN "
+							+ "(SELECT id FROM invoices WHERE subscription_id = ? AND subtotal_minor = 9000)",
+					Integer.class, subscriptionId));
 		} finally {
 			executor.shutdownNow();
 		}
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void subscriptionRetriesReturnOriginalResponseAndRejectChangedRequests() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		UUID tenantId = provisionTenant("sub-" + suffix.substring(0, 8), "sub-tenant-" + suffix);
+		UUID planId = createPlan(tenantId, "SUB_" + suffix.substring(0, 8).toUpperCase(), "sub-plan-" + suffix);
+		String body = """
+				{"planId":"%s","quantity":1,"trialDays":0,"taxPercentage":0}
+				""".formatted(planId);
+		String key = "sub-request-" + suffix;
+		MvcResult original = mockMvc.perform(post("/api/v1/subscriptions")
+				.with(tenantJwt(tenantId)).header("X-Tenant-ID", tenantId)
+				.header("Idempotency-Key", key).contentType("application/json").content(body))
+				.andExpect(status().isCreated()).andReturn();
+		UUID subscriptionId = UUID.fromString(objectMapper.readTree(original.getResponse().getContentAsString())
+				.path("id").asString());
+		jdbc.update("UPDATE subscription_items SET quantity = 2 WHERE subscription_id = ?", subscriptionId);
+		MvcResult replay = mockMvc.perform(post("/api/v1/subscriptions")
+				.with(tenantJwt(tenantId)).header("X-Tenant-ID", tenantId)
+				.header("Idempotency-Key", key).contentType("application/json").content(body))
+				.andExpect(status().isCreated()).andReturn();
+		assertEquals(original.getResponse().getContentAsString(), replay.getResponse().getContentAsString());
+		mockMvc.perform(post("/api/v1/subscriptions")
+				.with(tenantJwt(tenantId)).header("X-Tenant-ID", tenantId)
+				.header("Idempotency-Key", key).contentType("application/json")
+				.content(body.replace("\"quantity\":1", "\"quantity\":3")))
+				.andExpect(status().isConflict())
+				.andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+				.andExpect(jsonPath("$.status", is(409)));
+		assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM invoices WHERE subscription_id = ?",
+				Integer.class, subscriptionId));
 	}
 
 	@Test
@@ -564,14 +816,14 @@ class BillingApplicationTests {
 				"SELECT count(*) FROM invoices WHERE subscription_id = ?",
 				Integer.class, subscriptionId));
 
-		mockMvc.perform(post("/api/v1/subscriptions/{id}/usage-records", subscriptionId)
+		MvcResult originalUsage = mockMvc.perform(post("/api/v1/subscriptions/{id}/usage-records", subscriptionId)
 				.with(tenantJwt(tenantId))
 				.header("X-Tenant-ID", tenantId)
 				.header("Idempotency-Key", "usage-event-" + suffix)
 				.contentType("application/json")
 				.content("{\"quantity\":4}"))
 				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.quantity", is(4)));
+				.andExpect(jsonPath("$.quantity", is(4))).andReturn();
 		mockMvc.perform(post("/api/v1/subscriptions/{id}/usage-records", subscriptionId)
 				.with(tenantJwt(tenantId))
 				.header("X-Tenant-ID", tenantId)
@@ -609,6 +861,11 @@ class BillingApplicationTests {
 		assertEquals(invoiceId, jdbc.queryForObject(
 				"SELECT invoice_id FROM usage_records WHERE subscription_id = ?",
 				(result, row) -> result.getObject(1, UUID.class), subscriptionId));
+		MvcResult replayUsage = mockMvc.perform(post("/api/v1/subscriptions/{id}/usage-records", subscriptionId)
+				.with(tenantJwt(tenantId)).header("X-Tenant-ID", tenantId)
+				.header("Idempotency-Key", "usage-event-" + suffix).contentType("application/json")
+				.content("{\"quantity\":4}")).andExpect(status().isCreated()).andReturn();
+		assertEquals(originalUsage.getResponse().getContentAsString(), replayUsage.getResponse().getContentAsString());
 	}
 
 	private UUID createSubscription(UUID tenantId, UUID planId, String idempotencyKey) throws Exception {

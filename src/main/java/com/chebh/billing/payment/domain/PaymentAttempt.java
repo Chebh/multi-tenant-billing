@@ -1,5 +1,6 @@
 package com.chebh.billing.payment.domain;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
@@ -9,6 +10,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import com.chebh.billing.shared.domain.BaseEntity;
+import com.chebh.billing.shared.util.MoneyUtils;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
@@ -27,8 +29,8 @@ public class PaymentAttempt extends BaseEntity {
 	@Column(nullable = false, length = 32)
 	private PaymentStatus status;
 
-	@Column(name = "amount_minor", nullable = false)
-	private long amountMinor;
+	@Column(name = "amount_minor", nullable = false, precision = 19, scale = 0)
+	private BigDecimal amountMinor;
 
 	@JdbcTypeCode(SqlTypes.CHAR)
 	@Column(nullable = false, length = 3, columnDefinition = "char(3)")
@@ -43,10 +45,10 @@ public class PaymentAttempt extends BaseEntity {
 	protected PaymentAttempt() {
 	}
 
-	public PaymentAttempt(UUID invoiceId, long amountMinor, String currency, PaymentStatus status,
+	public PaymentAttempt(UUID invoiceId, BigDecimal amountMinor, String currency, PaymentStatus status,
 			String failureReason) {
 		this.invoiceId = invoiceId;
-		this.amountMinor = amountMinor;
+		this.amountMinor = MoneyUtils.minorUnits(amountMinor);
 		this.currency = currency;
 		this.status = status;
 		this.failureReason = failureReason;
@@ -61,7 +63,7 @@ public class PaymentAttempt extends BaseEntity {
 		return status;
 	}
 
-	public long getAmountMinor() {
+	public BigDecimal getAmountMinor() {
 		return amountMinor;
 	}
 

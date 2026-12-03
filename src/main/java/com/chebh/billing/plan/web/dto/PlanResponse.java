@@ -1,5 +1,6 @@
 package com.chebh.billing.plan.web.dto;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -8,7 +9,7 @@ import com.chebh.billing.plan.domain.PlanInterval;
 import com.chebh.billing.plan.domain.PricingModel;
 
 public record PlanResponse(UUID id, UUID tenantId, String name, String code, String description,
-		PricingModel pricingModel, PlanInterval billingInterval, long amountMinor, String currency,
+		PricingModel pricingModel, PlanInterval billingInterval, BigDecimal amountMinor, String currency,
 		int trialDays, boolean active, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
 
 	public static PlanResponse from(Plan plan) {

@@ -56,10 +56,10 @@ class RenewalServiceTest {
 		ReflectionTestUtils.setField(subscription, "id", subscriptionId);
 		SubscriptionItem item = new SubscriptionItem(subscriptionId, planId, 3);
 		Plan plan = new Plan("Pro", "PRO", null, PricingModel.PER_SEAT,
-				PlanInterval.MONTHLY, 2500, "USD", 0);
+				PlanInterval.MONTHLY, BigDecimal.valueOf(2500), "USD", 0);
 		ReflectionTestUtils.setField(plan, "id", planId);
 		Invoice invoice = new Invoice(subscriptionId, "INV-TEST", InvoiceType.SUBSCRIPTION,
-				"USD", 7500, 0, BigDecimal.ZERO, 7500, now, now.plusDays(30));
+				"USD", BigDecimal.valueOf(7500), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.valueOf(7500), now, now.plusDays(30));
 		invoice.finalizeInvoice(now);
 		ReflectionTestUtils.setField(invoice, "id", invoiceId);
 
@@ -112,10 +112,10 @@ class RenewalServiceTest {
 		ReflectionTestUtils.setField(subscription, "id", subscriptionId);
 		SubscriptionItem item = new SubscriptionItem(subscriptionId, planId, 3);
 		Plan plan = new Plan("Pro", "PRO", null, PricingModel.PER_SEAT,
-				PlanInterval.MONTHLY, 2500, "USD", 0);
+				PlanInterval.MONTHLY, BigDecimal.valueOf(2500), "USD", 0);
 		ReflectionTestUtils.setField(plan, "id", planId);
 		Invoice invoice = new Invoice(subscriptionId, "INV-TEST", InvoiceType.SUBSCRIPTION,
-				"USD", -500, 0, BigDecimal.ZERO, -500, now, now.plusDays(30));
+				"USD", BigDecimal.valueOf(-500), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.valueOf(-500), now, now.plusDays(30));
 		invoice.finalizeInvoice(now);
 		invoice.markPaid(now);
 

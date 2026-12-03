@@ -9,6 +9,7 @@ import org.hibernate.annotations.SQLRestriction;
 import com.chebh.billing.shared.domain.BaseEntity;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
+import com.chebh.billing.shared.util.MoneyUtils;
 
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -41,17 +42,17 @@ public class Invoice extends BaseEntity {
 	@Column(nullable = false, length = 3, columnDefinition = "char(3)")
 	private String currency;
 
-	@Column(name = "subtotal_minor", nullable = false)
-	private long subtotalMinor;
+	@Column(name = "subtotal_minor", nullable = false, precision = 19, scale = 0)
+	private BigDecimal subtotalMinor;
 
-	@Column(name = "tax_minor", nullable = false)
-	private long taxMinor;
+	@Column(name = "tax_minor", nullable = false, precision = 19, scale = 0)
+	private BigDecimal taxMinor;
 
 	@Column(name = "tax_percentage", nullable = false, precision = 5, scale = 2)
 	private BigDecimal taxPercentage;
 
-	@Column(name = "total_minor", nullable = false)
-	private long totalMinor;
+	@Column(name = "total_minor", nullable = false, precision = 19, scale = 0)
+	private BigDecimal totalMinor;
 
 	@Column(name = "issued_at")
 	private OffsetDateTime issuedAt;
@@ -72,17 +73,17 @@ public class Invoice extends BaseEntity {
 	}
 
 	public Invoice(UUID subscriptionId, String invoiceNumber, InvoiceType invoiceType, String currency,
-			long subtotalMinor, long taxMinor, BigDecimal taxPercentage, long totalMinor,
+			BigDecimal subtotalMinor, BigDecimal taxMinor, BigDecimal taxPercentage, BigDecimal totalMinor,
 			OffsetDateTime issuedAt, OffsetDateTime dueAt) {
 		this.subscriptionId = subscriptionId;
 		this.invoiceNumber = invoiceNumber;
 		this.status = InvoiceStatus.DRAFT;
 		this.invoiceType = invoiceType;
 		this.currency = currency;
-		this.subtotalMinor = subtotalMinor;
-		this.taxMinor = taxMinor;
+		this.subtotalMinor = MoneyUtils.minorUnits(subtotalMinor);
+		this.taxMinor = MoneyUtils.minorUnits(taxMinor);
 		this.taxPercentage = taxPercentage;
-		this.totalMinor = totalMinor;
+		this.totalMinor = MoneyUtils.minorUnits(totalMinor);
 		this.issuedAt = issuedAt;
 		this.dueAt = dueAt;
 	}
@@ -107,11 +108,11 @@ public class Invoice extends BaseEntity {
 		return currency;
 	}
 
-	public long getSubtotalMinor() {
+	public BigDecimal getSubtotalMinor() {
 		return subtotalMinor;
 	}
 
-	public long getTaxMinor() {
+	public BigDecimal getTaxMinor() {
 		return taxMinor;
 	}
 
@@ -119,7 +120,7 @@ public class Invoice extends BaseEntity {
 		return taxPercentage;
 	}
 
-	public long getTotalMinor() {
+	public BigDecimal getTotalMinor() {
 		return totalMinor;
 	}
 

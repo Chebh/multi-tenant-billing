@@ -26,6 +26,7 @@ import com.chebh.billing.subscription.domain.SubscriptionItem;
 import com.chebh.billing.subscription.repository.SubscriptionItemRepository;
 import com.chebh.billing.subscription.repository.SubscriptionRepository;
 import com.chebh.billing.subscription.web.dto.SubscriptionCreateRequest;
+import com.chebh.billing.subscription.web.dto.SubscriptionResponse;
 import com.chebh.billing.tenant.service.TenantService;
 import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
@@ -56,16 +57,13 @@ class SubscriptionServiceTest {
 		UUID invoiceId = UUID.randomUUID();
 		SubscriptionCreateRequest request = new SubscriptionCreateRequest(
 				planId, 2, 14, new BigDecimal("0.00"));
-		Subscription subscription = mock(Subscription.class);
-		when(subscription.getId()).thenReturn(subscriptionId);
-		SubscriptionItem item = new SubscriptionItem(subscriptionId, planId, 2);
+		var reservation = new IdempotencyService.Reservation(subscriptionId, invoiceId, "snapshot");
+		var original = new SubscriptionResponse(subscriptionId, planId, 2, null, null, null, null, false, invoiceId);
 		TenantContext.setTenantId(tenantId);
 		when(idempotencyService.normalizeKey("create-once")).thenReturn("create-once");
 		when(idempotencyService.reserveOrLoad("create-once", "subscription_create",
-				planId + ":2:14:0")).thenReturn(Optional.of(
-						new IdempotencyService.Reservation(subscriptionId, invoiceId)));
-		when(subscriptionRepository.findById(subscriptionId)).thenReturn(Optional.of(subscription));
-		when(itemRepository.findBySubscriptionId(subscriptionId)).thenReturn(Optional.of(item));
+				planId + ":2:14:0")).thenReturn(Optional.of(reservation));
+		when(idempotencyService.originalResponse(reservation, SubscriptionResponse.class)).thenReturn(original);
 
 		var response = service.create(request, "create-once");
 

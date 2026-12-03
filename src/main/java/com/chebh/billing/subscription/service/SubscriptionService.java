@@ -73,12 +73,10 @@ public class SubscriptionService {
 		var existing = idempotencyService.reserveOrLoad(key, operation, requestFingerprint(request));
 		if (existing.isPresent()) {
 			tenantService.requireActive(TenantContext.requireTenantId());
-			Subscription subscription = requireSubscription(existing.get().resourceId());
-			SubscriptionItem item = requireItem(subscription.getId());
-			return SubscriptionResponse.from(subscription, item, existing.get().relatedResourceId());
+			return idempotencyService.originalResponse(existing.get(), SubscriptionResponse.class);
 		}
 		SubscriptionResponse response = createNew(request);
-		idempotencyService.complete(key, operation, response.id(), response.invoiceId());
+		idempotencyService.complete(key, operation, response.id(), response.invoiceId(), response);
 		return response;
 	}
 

@@ -19,6 +19,7 @@ import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.shared.security.TenantContext;
 import com.chebh.billing.subscription.domain.Subscription;
 import com.chebh.billing.subscription.domain.SubscriptionItem;
+import com.chebh.billing.subscription.web.dto.SubscriptionResponse;
 import com.chebh.billing.tenant.service.TenantService;
 import com.chebh.billing.webhook.service.WebhookEventPublisher;
 
@@ -43,17 +44,13 @@ class SubscriptionLifecycleServiceTest {
 		UUID subscriptionId = UUID.randomUUID();
 		UUID planId = UUID.randomUUID();
 		Subscription subscription = mock(Subscription.class);
-		SubscriptionItem item = mock(SubscriptionItem.class);
+		var reservation = new IdempotencyService.Reservation(subscriptionId, null, "snapshot");
+		var original = new SubscriptionResponse(subscriptionId, planId, 1, null, null, null, null, false, null);
 		TenantContext.setTenantId(tenantId);
 		when(idempotencyService.normalizeKey("pause-once")).thenReturn("pause-once");
 		when(idempotencyService.reserveOrLoad("pause-once", "subscription_pause",
-				subscriptionId.toString())).thenReturn(Optional.of(
-						new IdempotencyService.Reservation(subscriptionId, null)));
-		when(subscriptionService.requireSubscription(subscriptionId)).thenReturn(subscription);
-		when(subscriptionService.requireItem(subscriptionId)).thenReturn(item);
-		when(subscription.getId()).thenReturn(subscriptionId);
-		when(item.getPlanId()).thenReturn(planId);
-		when(item.getQuantity()).thenReturn(1);
+				subscriptionId.toString())).thenReturn(Optional.of(reservation));
+		when(idempotencyService.originalResponse(reservation, SubscriptionResponse.class)).thenReturn(original);
 
 		var response = service.pause(subscriptionId, "pause-once");
 

@@ -15,6 +15,7 @@ import com.chebh.billing.invoice.repository.InvoiceRepository;
 import com.chebh.billing.payment.domain.PaymentAttempt;
 import com.chebh.billing.payment.domain.PaymentStatus;
 import com.chebh.billing.payment.repository.PaymentAttemptRepository;
+import com.chebh.billing.payment.web.dto.PaymentAttemptResponse;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
@@ -56,7 +57,7 @@ public class PaymentService {
 			throw new ConflictException(ErrorCode.INVALID_STATE,
 					"Only open or past-due invoices can be paid");
 		}
-		if (invoice.getTotalMinor() <= 0) {
+		if (invoice.getTotalMinor().signum() <= 0) {
 			throw new ConflictException(ErrorCode.INVALID_STATE,
 					"Zero-value and credit invoices do not require a payment attempt");
 		}
@@ -87,21 +88,21 @@ public class PaymentService {
 	}
 
 	@Transactional
-	public PaymentAttempt simulatePayment(UUID invoiceId, boolean succeed, String idempotencyKey) {
+	public PaymentAttemptResponse simulatePayment(UUID invoiceId, boolean succeed, String idempotencyKey) {
 		String key = idempotencyService.normalizeKey(idempotencyKey);
 		if (key == null) {
-			return simulatePayment(invoiceId, succeed);
+			return PaymentAttemptResponse.from(simulatePayment(invoiceId, succeed));
 		}
 		String operation = "payment_attempt";
 		String request = invoiceId + ":" + succeed;
 		var existingId = idempotencyService.reserveOrLoad(key, operation, request);
 		if (existingId.isPresent()) {
-			return attemptRepository.findById(existingId.get().resourceId())
-					.orElseThrow(() -> new IllegalStateException("Idempotency record references a missing attempt"));
+			return idempotencyService.originalResponse(existingId.get(), PaymentAttemptResponse.class);
 		}
 		PaymentAttempt attempt = simulatePayment(invoiceId, succeed);
-		idempotencyService.complete(key, operation, attempt.getId());
-		return attempt;
+		PaymentAttemptResponse response = PaymentAttemptResponse.from(attempt);
+		idempotencyService.complete(key, operation, attempt.getId(), null, response);
+		return response;
 	}
 
 	@Transactional
