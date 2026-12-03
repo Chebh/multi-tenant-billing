@@ -1,21 +1,22 @@
 package com.chebh.billing.webhook.service;
 
+import java.net.URI;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 
+import org.apache.hc.client5.http.classic.methods.HttpPost;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.io.entity.StringEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
 import com.chebh.billing.webhook.domain.DeliveryStatus;
@@ -32,18 +33,19 @@ public class WebhookDeliveryService {
 	private final WebhookEndpointRepository endpointRepository;
 	private final WebhookSigner signer;
 	private final WebhookUrlValidator urlValidator;
-	private final HttpClient httpClient = HttpClient.newBuilder()
-			.connectTimeout(Duration.ofSeconds(5))
-			.followRedirects(HttpClient.Redirect.NEVER)
-			.build();
+	private final WebhookSecretCipher secretCipher;
+	private final CloseableHttpClient httpClient;
 
 	public WebhookDeliveryService(WebhookDeliveryRepository deliveryRepository,
 			WebhookEndpointRepository endpointRepository, WebhookSigner signer,
-			WebhookUrlValidator urlValidator) {
+			WebhookUrlValidator urlValidator, WebhookSecretCipher secretCipher,
+			CloseableHttpClient httpClient) {
 		this.deliveryRepository = deliveryRepository;
 		this.endpointRepository = endpointRepository;
 		this.signer = signer;
 		this.urlValidator = urlValidator;
+		this.secretCipher = secretCipher;
+		this.httpClient = httpClient;
 	}
 
 	@Transactional
@@ -83,31 +85,35 @@ public class WebhookDeliveryService {
 		try {
 			long timestamp = now.toEpochSecond();
 			URI target = urlValidator.validate(endpoint.getUrl());
-			HttpRequest request = HttpRequest.newBuilder(target)
-					.timeout(Duration.ofSeconds(15))
-					.header("Content-Type", "application/json")
-					.header("X-Billing-Event", delivery.getEventType())
-					.header("X-Billing-Signature", signer.signature(
-							endpoint.getSigningSecret(), timestamp, delivery.getPayload()))
-					.POST(HttpRequest.BodyPublishers.ofString(delivery.getPayload()))
-					.build();
-			HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
-			String body;
-			try (InputStream responseBody = response.body()) {
-				body = new String(responseBody.readNBytes(RESPONSE_BODY_LIMIT), StandardCharsets.UTF_8);
-			}
+			HttpPost request = new HttpPost(target);
+			request.setHeader("Content-Type", "application/json");
+			request.setHeader("X-Billing-Event", delivery.getEventType());
+			request.setHeader("X-Billing-Signature", signer.signature(
+					secretCipher.decrypt(endpoint.getSigningSecret()), timestamp, delivery.getPayload()));
+			request.setEntity(new StringEntity(delivery.getPayload(), ContentType.APPLICATION_JSON));
+			DeliveryResponse response = httpClient.execute(request, httpResponse -> {
+				String body = "";
+				if (httpResponse.getEntity() != null) {
+					try (InputStream responseBody = httpResponse.getEntity().getContent()) {
+						body = new String(responseBody.readNBytes(RESPONSE_BODY_LIMIT), StandardCharsets.UTF_8);
+					}
+				}
+				return new DeliveryResponse(httpResponse.getCode(), body);
+			});
 			if (response.statusCode() >= 200 && response.statusCode() < 300) {
-				delivery.markSucceeded(response.statusCode(), body);
+				delivery.markSucceeded(response.statusCode(), response.body());
 			} else {
-				markFailed(delivery, endpoint, now, response.statusCode(), body,
+				markFailed(delivery, endpoint, now, response.statusCode(), response.body(),
 						"Endpoint returned HTTP " + response.statusCode());
 			}
 		} catch (IOException exception) {
 			markFailed(delivery, endpoint, now, null, null, exception.getMessage());
-		} catch (InterruptedException exception) {
-			Thread.currentThread().interrupt();
-			markFailed(delivery, endpoint, now, null, null, "Delivery interrupted");
+		} catch (BusinessException exception) {
+			markFailed(delivery, endpoint, now, null, null, exception.getMessage());
 		}
+	}
+
+	private record DeliveryResponse(int statusCode, String body) {
 	}
 
 	private void markFailed(WebhookDelivery delivery, WebhookEndpoint endpoint, OffsetDateTime now,

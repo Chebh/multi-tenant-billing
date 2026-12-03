@@ -14,6 +14,7 @@ import com.chebh.billing.invoice.service.InvoiceService;
 import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PlanInterval;
+import com.chebh.billing.plan.domain.PricingModel;
 import com.chebh.billing.plan.repository.PlanRepository;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ConflictException;
@@ -97,7 +98,7 @@ public class SubscriptionService {
 				new Subscription(status, now, periodEnd, trialEndsAt, taxPercentage));
 		SubscriptionItem item = itemRepository.saveAndFlush(
 				new SubscriptionItem(subscription.getId(), plan.getId(), request.quantity()));
-		Invoice invoice = trialEndsAt == null
+		Invoice invoice = trialEndsAt == null && plan.getPricingModel() != PricingModel.USAGE
 				? invoiceService.createSubscriptionInvoice(subscription, plan, request.quantity())
 				: null;
 		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_CREATED,

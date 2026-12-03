@@ -18,21 +18,27 @@ import com.chebh.billing.webhook.repository.WebhookEndpointRepository;
 @Service
 public class WebhookService {
 
+	public record Registration(WebhookEndpoint endpoint, String signingSecret) {
+	}
+
 	private static final SecureRandom RANDOM = new SecureRandom();
 
 	private final WebhookEndpointRepository endpointRepository;
 	private final WebhookUrlValidator urlValidator;
+	private final WebhookSecretCipher secretCipher;
 	private final AuditLogService auditLogService;
 
 	public WebhookService(WebhookEndpointRepository endpointRepository, WebhookUrlValidator urlValidator,
+			WebhookSecretCipher secretCipher,
 			AuditLogService auditLogService) {
 		this.endpointRepository = endpointRepository;
 		this.urlValidator = urlValidator;
+		this.secretCipher = secretCipher;
 		this.auditLogService = auditLogService;
 	}
 
 	@Transactional
-	public WebhookEndpoint create(String url, Set<WebhookEventType> events, int maxAttempts) {
+	public Registration create(String url, Set<WebhookEventType> events, int maxAttempts) {
 		urlValidator.validate(url);
 		if (events == null || events.isEmpty() || maxAttempts < 1 || maxAttempts > 20) {
 			throw new com.chebh.billing.shared.exception.BusinessException(ErrorCode.VALIDATION_ERROR,
@@ -41,9 +47,10 @@ public class WebhookService {
 		byte[] secretBytes = new byte[32];
 		RANDOM.nextBytes(secretBytes);
 		String secret = Base64.getUrlEncoder().withoutPadding().encodeToString(secretBytes);
-		WebhookEndpoint endpoint = endpointRepository.save(new WebhookEndpoint(url, secret, events, maxAttempts));
+		WebhookEndpoint endpoint = endpointRepository.save(
+				new WebhookEndpoint(url, secretCipher.encrypt(secret), events, maxAttempts));
 		auditLogService.record("webhook_endpoint.created", "webhook_endpoint", endpoint.getId());
-		return endpoint;
+		return new Registration(endpoint, secret);
 	}
 
 	@Transactional(readOnly = true)

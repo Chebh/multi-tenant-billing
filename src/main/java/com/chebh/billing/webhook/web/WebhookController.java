@@ -36,9 +36,10 @@ public class WebhookController {
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public WebhookCreatedResponse create(@Valid @RequestBody WebhookCreateRequest request) {
-		var endpoint = webhookService.create(request.url(), request.events(),
+		var registration = webhookService.create(request.url(), request.events(),
 				request.maxAttempts() == null ? 8 : request.maxAttempts());
-		return new WebhookCreatedResponse(endpoint.getId(), endpoint.getUrl(), endpoint.getSigningSecret());
+		return new WebhookCreatedResponse(registration.endpoint().getId(),
+				registration.endpoint().getUrl(), registration.signingSecret());
 	}
 
 	@GetMapping

@@ -22,6 +22,9 @@ public class WebhookDelivery extends BaseEntity {
 	@Column(name = "endpoint_id", nullable = false)
 	private UUID endpointId;
 
+	@Column(name = "source_event_id")
+	private UUID sourceEventId;
+
 	@Column(name = "event_type", nullable = false, length = 100)
 	private String eventType;
 
@@ -61,8 +64,18 @@ public class WebhookDelivery extends BaseEntity {
 		this.nextAttemptAt = nextAttemptAt;
 	}
 
+	public WebhookDelivery(UUID endpointId, UUID sourceEventId, String eventType, String payload,
+			OffsetDateTime nextAttemptAt) {
+		this(endpointId, eventType, payload, nextAttemptAt);
+		this.sourceEventId = sourceEventId;
+	}
+
 	public UUID getEndpointId() {
 		return endpointId;
+	}
+
+	public UUID getSourceEventId() {
+		return sourceEventId;
 	}
 
 	public String getEventType() {

@@ -12,6 +12,7 @@ $env:DATABASE_PASSWORD = $env:POSTGRES_PASSWORD
 $env:JWT_SECRET = '<base64-encoded random key of at least 32 bytes>'
 $env:JWT_ISSUER = 'https://your-identity-provider/'
 $env:JWT_AUDIENCE = 'multi-tenant-billing'
+$env:WEBHOOK_ENCRYPTION_KEY = '<base64-encoded random 32-byte key>'
 docker compose up -d
 docker compose ps
 .\gradlew.bat bootRun
@@ -22,6 +23,13 @@ the application. Tenant-scoped access tokens must include a `tenant_id` UUID cla
 must send the same value in `X-Tenant-ID`. Tenant provisioning requires the `billing:admin` scope.
 Tenant-owned JPA entities use Hibernate's tenant discriminator, and tenant context is cleared after
 each request. Do not expose the shared signing key to tenant clients.
+Webhook signing secrets are encrypted with AES-256-GCM using `WEBHOOK_ENCRYPTION_KEY`; use a
+separate key from `JWT_SECRET`, keep it in a secret manager, and back it up with the database.
+Legacy plaintext webhook secrets are encrypted during application startup. The webhook delivery
+client resolves public addresses again for each new connection and pins the resolved addresses for
+that connection, rejects private/reserved ranges, and does not follow redirects. Deployments should
+also restrict outbound traffic to HTTPS and block private, link-local, and cloud-metadata networks
+at the network boundary.
 Requests may supply `X-Request-ID`; valid IDs are echoed and added to MDC for logs, while invalid
 values are replaced with a generated UUID. Console logs include both tenant and correlation IDs.
 Tenant provisioning, plan changes, subscription lifecycle and pricing changes, invoice creation,
@@ -43,6 +51,7 @@ The initial management endpoints are:
 | `PATCH` | `/api/v1/plans/{id}/archive` | Archive a plan |
 | `PATCH` | `/api/v1/plans/{id}/activate` | Reactivate a plan |
 | `POST`, `GET` | `/api/v1/subscriptions` | Create or retrieve a subscription; POST accepts `Idempotency-Key` |
+| `POST` | `/api/v1/subscriptions/{id}/usage-records` | Record usage for usage-priced subscriptions; requires `Idempotency-Key` |
 | `PATCH` | `/api/v1/subscriptions/{id}/cancel` | Cancel now or at period end; accepts `Idempotency-Key` |
 | `POST` | `/api/v1/subscriptions/{id}/reactivate` | Reactivate a canceled subscription; accepts `Idempotency-Key` |
 | `PATCH` | `/api/v1/subscriptions/{id}/plan` | Change plan, optionally invoicing proration immediately; accepts `Idempotency-Key` |
@@ -59,10 +68,11 @@ The initial management endpoints are:
 | `POST` | `/api/v1/webhooks/deliveries/{deliveryId}/retry` | Manually retry a failed delivery |
 
 Flat plans charge once regardless of subscription quantity; per-seat plans multiply the unit
-price by quantity. Plan and quantity changes either invoice proration immediately or carry the
-adjustment as a separate line on the next renewal invoice. Zero-total and credit invoices are
-settled without a payment attempt. Usage-based plans are reserved but rejected until usage metering
-is enabled.
+price by quantity. Usage plan `amountMinor` is the price per usage unit. Usage records are
+idempotent and billed in the invoice for the completed billing period; periods with no recorded
+usage do not produce an invoice. Plan and quantity changes either invoice proration immediately or
+carry the adjustment as a separate line on the next renewal invoice. Zero-total and credit invoices
+are settled without a payment attempt.
 
 The database listens on `127.0.0.1:5432` and persists in the `postgres_data` Docker volume.
 `DATABASE_URL` (a JDBC URL) and `DATABASE_USER` default to `jdbc:postgresql://localhost:5432/billing`
@@ -72,9 +82,11 @@ application settings to match. PostgreSQL's initialization variables only apply 
 Use a unique, secure password outside local development and supply it through your deployment's
 secret management.
 
-`BillingApplicationTests` uses a PostgreSQL 16 Testcontainer. Run
-`.\gradlew.bat test -Dbilling.integration=true` with Docker enabled to exercise migrations, tenant
-isolation, and database constraints. The regular unit suite does not require Docker.
+`BillingApplicationTests` uses a PostgreSQL 16 Testcontainer. On PowerShell, run
+`$env:JAVA_TOOL_OPTIONS = '-Dbilling.integration=true'; .\gradlew.bat test --no-daemon` with Docker
+enabled to exercise migrations, API billing flows, tenant isolation, concurrent idempotent requests,
+renewal locking, webhook outbox dispatch, and usage invoicing. CI runs both unit and PostgreSQL
+integration tests on pushes and pull requests.
 
 Flyway owns schema changes: add a new versioned SQL file under `src/main/resources/db/migration`
 instead of editing an applied migration. Hibernate validates mappings rather than creating tables.
@@ -89,10 +101,10 @@ Trial-ending reminders enqueue a webhook event once when the trial expires withi
 
 Scheduled payment outcomes default to success; set `BILLING_SIMULATED_PAYMENT_SUCCESS=false` to
 exercise renewal failures and dunning locally. `BILLING_RENEWAL_CRON` and `BILLING_DUNNING_CRON`
-override the default schedules. Webhook URLs are restricted to HTTPS public hosts, deliveries are
-signed with HMAC-SHA256, and failed deliveries use exponential retry with a per-endpoint limit.
-`BILLING_WEBHOOK_RETRY_CRON` overrides the retry schedule. Renewal, dunning, webhook, and trial
-reminder jobs use ShedLock. Idempotency is supported for plan creation, subscription creation,
-lifecycle and plan/quantity changes, and payment attempts; remaining gaps include tenant and other
-management writes, a transactional outbox, and running the PostgreSQL/Testcontainers tenant-isolation
-suite in a Docker-enabled environment.
+override the default schedules. Webhook domain events are stored transactionally in an outbox and
+materialized into durable deliveries by the ShedLock-protected webhook worker. Webhook URLs are
+restricted to HTTPS public hosts, deliveries are signed with HMAC-SHA256, and failed deliveries use
+exponential retry with a per-endpoint limit. `BILLING_WEBHOOK_RETRY_CRON` overrides the retry
+schedule. Renewal, dunning, webhook, and trial reminder jobs use ShedLock. Idempotency is supported
+for tenant provisioning, plan creation, subscription creation, lifecycle and plan/quantity changes,
+payment attempts, and usage records.

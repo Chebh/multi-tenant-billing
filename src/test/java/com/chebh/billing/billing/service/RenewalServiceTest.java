@@ -30,6 +30,7 @@ import com.chebh.billing.subscription.domain.SubscriptionItem;
 import com.chebh.billing.subscription.domain.SubscriptionStatus;
 import com.chebh.billing.subscription.repository.SubscriptionItemRepository;
 import com.chebh.billing.subscription.repository.SubscriptionRepository;
+import com.chebh.billing.usage.service.UsageBillingService;
 
 class RenewalServiceTest {
 
@@ -38,8 +39,10 @@ class RenewalServiceTest {
 	private final PlanRepository planRepository = mock(PlanRepository.class);
 	private final InvoiceService invoiceService = mock(InvoiceService.class);
 	private final PaymentService paymentService = mock(PaymentService.class);
+	private final UsageBillingService usageBillingService = mock(UsageBillingService.class);
 	private final RenewalService service = new RenewalService(
-			subscriptionRepository, itemRepository, planRepository, invoiceService, paymentService);
+			subscriptionRepository, itemRepository, planRepository, invoiceService,
+			paymentService, usageBillingService);
 
 	@Test
 	void renewsDueSubscriptionAndChargesItsNextPeriod() {

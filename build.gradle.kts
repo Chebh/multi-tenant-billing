@@ -26,6 +26,7 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-security")
 	implementation("org.springframework.boot:spring-boot-starter-validation")
 	implementation("org.springframework.boot:spring-boot-starter-webmvc")
+	implementation("org.apache.httpcomponents.client5:httpclient5")
 	implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
 	implementation("net.javacrumbs.shedlock:shedlock-spring:7.12.0")
 	implementation("net.javacrumbs.shedlock:shedlock-provider-jdbc-template:7.12.0")

@@ -9,6 +9,11 @@ public class BillingException extends RuntimeException {
 		this.errorCode = errorCode;
 	}
 
+	public BillingException(ErrorCode errorCode, String message, Throwable cause) {
+		super(message, cause);
+		this.errorCode = errorCode;
+	}
+
 	public ErrorCode getErrorCode() {
 		return errorCode;
 	}

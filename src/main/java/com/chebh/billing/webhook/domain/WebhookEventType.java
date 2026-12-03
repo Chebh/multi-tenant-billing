@@ -1,5 +1,7 @@
 package com.chebh.billing.webhook.domain;
 
+import java.util.Arrays;
+
 public enum WebhookEventType {
 	SUBSCRIPTION_CREATED("subscription.created"),
 	SUBSCRIPTION_UPDATED("subscription.updated"),
@@ -19,5 +21,12 @@ public enum WebhookEventType {
 
 	public String eventName() {
 		return eventName;
+	}
+
+	public static WebhookEventType fromEventName(String eventName) {
+		return Arrays.stream(values())
+				.filter(type -> type.eventName.equals(eventName))
+				.findFirst()
+				.orElseThrow(() -> new IllegalStateException("Unknown webhook event type: " + eventName));
 	}
 }

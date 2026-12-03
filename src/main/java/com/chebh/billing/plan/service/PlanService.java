@@ -9,11 +9,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.plan.domain.Plan;
-import com.chebh.billing.plan.domain.PricingModel;
 import com.chebh.billing.plan.repository.PlanRepository;
 import com.chebh.billing.plan.web.dto.PlanRequest;
 import com.chebh.billing.payment.service.IdempotencyService;
-import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
@@ -51,7 +49,6 @@ public class PlanService {
 	@Transactional
 	public Plan create(PlanRequest request) {
 		tenantService.requireActive(TenantContext.requireTenantId());
-		requireSupportedPricingModel(request);
 		if (planRepository.existsByCode(request.code())) {
 			throw new ConflictException(ErrorCode.PLAN_CODE_CONFLICT, "A plan with this code already exists");
 		}
@@ -86,7 +83,6 @@ public class PlanService {
 	@Transactional
 	public Plan update(UUID id, PlanRequest request) {
 		tenantService.requireActive(TenantContext.requireTenantId());
-		requireSupportedPricingModel(request);
 		Plan plan = requirePlan(id);
 		if (!plan.getCode().equals(request.code()) && planRepository.existsByCode(request.code())) {
 			throw new ConflictException(ErrorCode.PLAN_CODE_CONFLICT, "A plan with this code already exists");
@@ -126,10 +122,4 @@ public class PlanService {
 		return value == null ? "-1:" : value.length() + ":" + value;
 	}
 
-	private void requireSupportedPricingModel(PlanRequest request) {
-		if (request.pricingModel() == PricingModel.USAGE) {
-			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-					"Usage-based plans are not available until usage metering is enabled");
-		}
-	}
 }

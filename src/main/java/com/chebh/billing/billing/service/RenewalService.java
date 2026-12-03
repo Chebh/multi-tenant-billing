@@ -22,6 +22,8 @@ import com.chebh.billing.subscription.domain.SubscriptionItem;
 import com.chebh.billing.subscription.domain.SubscriptionStatus;
 import com.chebh.billing.subscription.repository.SubscriptionItemRepository;
 import com.chebh.billing.subscription.repository.SubscriptionRepository;
+import com.chebh.billing.usage.service.UsageBillingService;
+import com.chebh.billing.plan.domain.PricingModel;
 
 @Service
 public class RenewalService {
@@ -31,17 +33,20 @@ public class RenewalService {
 	private final PlanRepository planRepository;
 	private final InvoiceService invoiceService;
 	private final PaymentService paymentService;
+	private final UsageBillingService usageBillingService;
 
 	public RenewalService(SubscriptionRepository subscriptionRepository,
 			SubscriptionItemRepository itemRepository,
 			PlanRepository planRepository,
 			InvoiceService invoiceService,
-			PaymentService paymentService) {
+			PaymentService paymentService,
+			UsageBillingService usageBillingService) {
 		this.subscriptionRepository = subscriptionRepository;
 		this.itemRepository = itemRepository;
 		this.planRepository = planRepository;
 		this.invoiceService = invoiceService;
 		this.paymentService = paymentService;
+		this.usageBillingService = usageBillingService;
 	}
 
 	@Transactional
@@ -80,12 +85,19 @@ public class RenewalService {
 				&& !subscription.getCurrentPeriodEnd().isAfter(now)
 				&& subscription.getStatus() != SubscriptionStatus.CANCELED
 				&& subscription.getStatus() != SubscriptionStatus.PAST_DUE) {
+			OffsetDateTime billedPeriodStart = subscription.getCurrentPeriodStart();
 			OffsetDateTime periodStart = subscription.getCurrentPeriodEnd();
 			OffsetDateTime periodEnd = nextPeriod(periodStart, plan.getBillingInterval());
 			subscription.renew(periodStart, periodEnd);
-			Invoice invoice = invoiceService.createSubscriptionInvoice(subscription, plan, item.getQuantity());
-			if (invoice.getStatus() == InvoiceStatus.OPEN) {
-				paymentService.simulateScheduledPayment(invoice.getId());
+			if (plan.getPricingModel() == PricingModel.USAGE) {
+				usageBillingService.invoicePeriod(subscription, plan, billedPeriodStart, periodStart)
+						.filter(invoice -> invoice.getStatus() == InvoiceStatus.OPEN)
+						.ifPresent(invoice -> paymentService.simulateScheduledPayment(invoice.getId()));
+			} else {
+				Invoice invoice = invoiceService.createSubscriptionInvoice(subscription, plan, item.getQuantity());
+				if (invoice.getStatus() == InvoiceStatus.OPEN) {
+					paymentService.simulateScheduledPayment(invoice.getId());
+				}
 			}
 			processed++;
 			if (subscription.getStatus() == SubscriptionStatus.PAST_DUE) {

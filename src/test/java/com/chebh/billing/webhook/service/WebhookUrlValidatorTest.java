@@ -16,4 +16,11 @@ class WebhookUrlValidatorTest {
 		assertThrows(BusinessException.class, () -> validator.validate("https://127.0.0.1/hook"));
 		assertThrows(BusinessException.class, () -> validator.validate("https://localhost/hook"));
 	}
+
+	@Test
+	void rejectsReservedAndCarrierGradeNatAddresses() {
+		assertThrows(BusinessException.class, () -> validator.validate("https://100.64.0.1/hook"));
+		assertThrows(BusinessException.class, () -> validator.validate("https://192.0.2.1/hook"));
+		assertThrows(BusinessException.class, () -> validator.validate("https://example.local/hook"));
+	}
 }

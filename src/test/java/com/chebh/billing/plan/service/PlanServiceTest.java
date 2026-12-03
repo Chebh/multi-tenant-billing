@@ -1,7 +1,7 @@
 package com.chebh.billing.plan.service;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -22,7 +22,6 @@ import com.chebh.billing.plan.domain.PricingModel;
 import com.chebh.billing.plan.repository.PlanRepository;
 import com.chebh.billing.plan.web.dto.PlanRequest;
 import com.chebh.billing.shared.security.TenantContext;
-import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.tenant.service.TenantService;
 
 class PlanServiceTest {
@@ -60,13 +59,15 @@ class PlanServiceTest {
 	}
 
 	@Test
-	void rejectsUsagePlansUntilUsageMeteringIsEnabled() {
+	void createsUsagePlansForMeteredSubscriptions() {
 		TenantContext.setTenantId(UUID.randomUUID());
 		PlanRequest request = new PlanRequest("Usage", "USAGE", null,
 				PricingModel.USAGE, PlanInterval.MONTHLY, 100, "USD", 0);
+		when(planRepository.saveAndFlush(any(Plan.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
 
-		assertThrows(BusinessException.class, () -> service.create(request));
+		assertNotNull(service.create(request));
 
-		verify(planRepository, never()).saveAndFlush(any(Plan.class));
+		verify(planRepository).saveAndFlush(any(Plan.class));
 	}
 }

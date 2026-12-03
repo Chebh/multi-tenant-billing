@@ -69,6 +69,16 @@ public class InvoiceService {
 	}
 
 	@Transactional
+	public Invoice createUsageInvoice(Subscription subscription, Plan plan, int quantity,
+			OffsetDateTime periodStart, OffsetDateTime periodEnd) {
+		long subtotal = Math.multiplyExact(plan.getAmountMinor(), quantity);
+		BigDecimal taxPercentage = subscription.getTaxPercentage();
+		long tax = calculateTax(subtotal, taxPercentage);
+		return create(subscription.getId(), InvoiceType.SUBSCRIPTION, plan.getCurrency(), subtotal, tax,
+				taxPercentage, quantity, plan.getName() + " usage", periodStart, periodEnd);
+	}
+
+	@Transactional
 	public Optional<Invoice> createProrationInvoice(Subscription subscription, Plan plan,
 			long netMinor, OffsetDateTime periodStart, OffsetDateTime periodEnd) {
 		if (netMinor == 0) {
