@@ -9,6 +9,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.webhook.domain.WebhookEndpoint;
 import com.chebh.billing.webhook.domain.WebhookEventType;
@@ -21,10 +22,13 @@ public class WebhookService {
 
 	private final WebhookEndpointRepository endpointRepository;
 	private final WebhookUrlValidator urlValidator;
+	private final AuditLogService auditLogService;
 
-	public WebhookService(WebhookEndpointRepository endpointRepository, WebhookUrlValidator urlValidator) {
+	public WebhookService(WebhookEndpointRepository endpointRepository, WebhookUrlValidator urlValidator,
+			AuditLogService auditLogService) {
 		this.endpointRepository = endpointRepository;
 		this.urlValidator = urlValidator;
+		this.auditLogService = auditLogService;
 	}
 
 	@Transactional
@@ -37,7 +41,9 @@ public class WebhookService {
 		byte[] secretBytes = new byte[32];
 		RANDOM.nextBytes(secretBytes);
 		String secret = Base64.getUrlEncoder().withoutPadding().encodeToString(secretBytes);
-		return endpointRepository.save(new WebhookEndpoint(url, secret, events, maxAttempts));
+		WebhookEndpoint endpoint = endpointRepository.save(new WebhookEndpoint(url, secret, events, maxAttempts));
+		auditLogService.record("webhook_endpoint.created", "webhook_endpoint", endpoint.getId());
+		return endpoint;
 	}
 
 	@Transactional(readOnly = true)
@@ -51,6 +57,7 @@ public class WebhookService {
 				.orElseThrow(() -> new com.chebh.billing.shared.exception.ResourceNotFoundException(
 						ErrorCode.WEBHOOK_NOT_FOUND, "Webhook endpoint not found"));
 		endpoint.disable();
+		auditLogService.record("webhook_endpoint.disabled", "webhook_endpoint", endpoint.getId());
 	}
 
 }

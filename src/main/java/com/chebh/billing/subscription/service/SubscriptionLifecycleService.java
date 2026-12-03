@@ -8,6 +8,7 @@ import java.util.function.Supplier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ConflictException;
@@ -29,13 +30,16 @@ public class SubscriptionLifecycleService {
 	private final TenantService tenantService;
 	private final WebhookEventPublisher webhookEventPublisher;
 	private final IdempotencyService idempotencyService;
+	private final AuditLogService auditLogService;
 
 	public SubscriptionLifecycleService(SubscriptionService subscriptionService, TenantService tenantService,
-			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService) {
+			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService,
+			AuditLogService auditLogService) {
 		this.subscriptionService = subscriptionService;
 		this.tenantService = tenantService;
 		this.webhookEventPublisher = webhookEventPublisher;
 		this.idempotencyService = idempotencyService;
+		this.auditLogService = auditLogService;
 	}
 
 	@Transactional
@@ -47,8 +51,10 @@ public class SubscriptionLifecycleService {
 		}
 		if (request.atPeriodEnd()) {
 			subscription.cancelAtPeriodEnd(request.reason());
+			auditLogService.record("subscription.cancellation_scheduled", "subscription", subscriptionId);
 		} else {
 			subscription.cancelImmediately(OffsetDateTime.now(ZoneOffset.UTC), request.reason());
+			auditLogService.record("subscription.canceled", "subscription", subscriptionId);
 		}
 		webhookEventPublisher.enqueue(subscription.getStatus() == SubscriptionStatus.CANCELED
 				? WebhookEventType.SUBSCRIPTION_CANCELED : WebhookEventType.SUBSCRIPTION_UPDATED,
@@ -76,6 +82,7 @@ public class SubscriptionLifecycleService {
 					"An ended subscription cannot be reactivated; create a new subscription");
 		}
 		subscription.reactivate(now);
+		auditLogService.record("subscription.reactivated", "subscription", subscriptionId);
 		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_UPDATED,
 				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return response(subscription);
@@ -92,6 +99,7 @@ public class SubscriptionLifecycleService {
 		tenantService.requireActive(TenantContext.requireTenantId());
 		Subscription subscription = subscriptionService.requireSubscription(subscriptionId);
 		subscription.pause();
+		auditLogService.record("subscription.paused", "subscription", subscriptionId);
 		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_UPDATED,
 				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return response(subscription);
@@ -108,6 +116,7 @@ public class SubscriptionLifecycleService {
 		tenantService.requireActive(TenantContext.requireTenantId());
 		Subscription subscription = subscriptionService.requireSubscription(subscriptionId);
 		subscription.resume(OffsetDateTime.now(ZoneOffset.UTC));
+		auditLogService.record("subscription.resumed", "subscription", subscriptionId);
 		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_UPDATED,
 				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return response(subscription);

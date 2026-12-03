@@ -15,6 +15,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.domain.InvoiceStatus;
 import com.chebh.billing.invoice.domain.InvoiceType;
@@ -36,9 +37,10 @@ class PaymentServiceTest {
 	private final PaymentSimulator simulator = new PaymentSimulator();
 	private final WebhookEventPublisher webhookEventPublisher = mock(WebhookEventPublisher.class);
 	private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
+	private final AuditLogService auditLogService = mock(AuditLogService.class);
 	private final PaymentService service = new PaymentService(
 			invoiceRepository, attemptRepository, subscriptionRepository, simulator,
-			webhookEventPublisher, idempotencyService);
+			webhookEventPublisher, idempotencyService, auditLogService);
 
 	@Test
 	void successfulPaymentPaysInvoiceAndActivatesSubscription() {

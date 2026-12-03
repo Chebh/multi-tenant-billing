@@ -24,6 +24,9 @@ Tenant-owned JPA entities use Hibernate's tenant discriminator, and tenant conte
 each request. Do not expose the shared signing key to tenant clients.
 Requests may supply `X-Request-ID`; valid IDs are echoed and added to MDC for logs, while invalid
 values are replaced with a generated UUID. Console logs include both tenant and correlation IDs.
+Tenant provisioning, plan changes, subscription lifecycle and pricing changes, invoice creation,
+payment outcomes, and webhook endpoint changes are recorded in the tenant-scoped audit log without
+persisting payload secrets.
 
 OpenAPI 3 is served at `/v3/api-docs`; Swagger UI is available at `/swagger-ui/index.html` and
 requires an authenticated token.

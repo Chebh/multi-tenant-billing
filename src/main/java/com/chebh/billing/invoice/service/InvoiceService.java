@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.domain.InvoiceLine;
 import com.chebh.billing.invoice.domain.InvoiceType;
@@ -33,13 +34,16 @@ public class InvoiceService {
 	private final InvoiceLineRepository invoiceLineRepository;
 	private final InvoiceNumberService invoiceNumberService;
 	private final WebhookEventPublisher webhookEventPublisher;
+	private final AuditLogService auditLogService;
 
 	public InvoiceService(InvoiceRepository invoiceRepository, InvoiceLineRepository invoiceLineRepository,
-			InvoiceNumberService invoiceNumberService, WebhookEventPublisher webhookEventPublisher) {
+			InvoiceNumberService invoiceNumberService, WebhookEventPublisher webhookEventPublisher,
+			AuditLogService auditLogService) {
 		this.invoiceRepository = invoiceRepository;
 		this.invoiceLineRepository = invoiceLineRepository;
 		this.invoiceNumberService = invoiceNumberService;
 		this.webhookEventPublisher = webhookEventPublisher;
+		this.auditLogService = auditLogService;
 	}
 
 	@Transactional
@@ -119,10 +123,12 @@ public class InvoiceService {
 		}
 		webhookEventPublisher.enqueue(WebhookEventType.INVOICE_CREATED,
 				"{\"invoice_id\":\"" + saved.getId() + "\",\"total_minor\":" + saved.getTotalMinor() + "}");
+		auditLogService.record("invoice.created", "invoice", saved.getId());
 		if (saved.getTotalMinor() <= 0) {
 			saved.markPaid(now);
 			webhookEventPublisher.enqueue(WebhookEventType.INVOICE_PAID,
 					"{\"invoice_id\":\"" + saved.getId() + "\"}");
+			auditLogService.record("invoice.paid_without_payment", "invoice", saved.getId());
 		}
 		return saved;
 	}

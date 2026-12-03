@@ -18,6 +18,7 @@ import java.time.ZoneOffset;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.invoice.service.InvoiceService;
 import com.chebh.billing.invoice.service.ProrationService;
 import com.chebh.billing.payment.service.IdempotencyService;
@@ -42,9 +43,10 @@ class ChangePlanServiceTest {
 	private final ProrationService prorationService = mock(ProrationService.class);
 	private final WebhookEventPublisher webhookEventPublisher = mock(WebhookEventPublisher.class);
 	private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
+	private final AuditLogService auditLogService = mock(AuditLogService.class);
 	private final ChangePlanService service = new ChangePlanService(
 			subscriptionService, tenantService, invoiceService, prorationService,
-			webhookEventPublisher, idempotencyService);
+			webhookEventPublisher, idempotencyService, auditLogService);
 
 	@AfterEach
 	void clearTenantContext() {

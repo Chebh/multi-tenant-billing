@@ -8,6 +8,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
@@ -23,9 +24,11 @@ import com.chebh.billing.tenant.web.dto.TenantUpdateRequest;
 public class TenantService {
 
 	private final TenantRepository tenantRepository;
+	private final AuditLogService auditLogService;
 
-	public TenantService(TenantRepository tenantRepository) {
+	public TenantService(TenantRepository tenantRepository, AuditLogService auditLogService) {
 		this.tenantRepository = tenantRepository;
+		this.auditLogService = auditLogService;
 	}
 
 	@Transactional
@@ -35,13 +38,16 @@ public class TenantService {
 			throw new ConflictException(ErrorCode.TENANT_SLUG_CONFLICT,
 					"A tenant with this slug already exists");
 		}
+		Tenant tenant;
 		try {
-			return tenantRepository.saveAndFlush(
+			tenant = tenantRepository.saveAndFlush(
 					new Tenant(request.name(), request.slug(), request.timezone(), request.currency()));
 		} catch (DataIntegrityViolationException exception) {
 			throw new ConflictException(ErrorCode.TENANT_SLUG_CONFLICT,
 					"A tenant with this slug already exists");
 		}
+		auditLogService.recordForTenant(tenant.getId(), "tenant.created", "tenant", tenant.getId());
+		return tenant;
 	}
 
 	@Transactional(readOnly = true)
@@ -61,6 +67,7 @@ public class TenantService {
 							"A tenant with this slug already exists");
 				});
 		tenant.update(request.name(), request.slug(), request.timezone(), request.currency());
+		auditLogService.record("tenant.updated", "tenant", tenant.getId());
 		return tenant;
 	}
 
@@ -68,6 +75,7 @@ public class TenantService {
 	public Tenant updateStatus(TenantStatusUpdateRequest request) {
 		Tenant tenant = requireTenant(TenantContext.requireTenantId());
 		tenant.setStatus(request.status());
+		auditLogService.record("tenant.status_changed", "tenant", tenant.getId());
 		return tenant;
 	}
 

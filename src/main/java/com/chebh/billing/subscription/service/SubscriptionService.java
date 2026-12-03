@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.service.InvoiceService;
 import com.chebh.billing.payment.service.IdempotencyService;
@@ -40,11 +41,13 @@ public class SubscriptionService {
 	private final InvoiceService invoiceService;
 	private final WebhookEventPublisher webhookEventPublisher;
 	private final IdempotencyService idempotencyService;
+	private final AuditLogService auditLogService;
 
 	public SubscriptionService(SubscriptionRepository subscriptionRepository,
 			SubscriptionItemRepository itemRepository, PlanRepository planRepository,
 			TenantService tenantService, InvoiceService invoiceService,
-			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService) {
+			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService,
+			AuditLogService auditLogService) {
 		this.subscriptionRepository = subscriptionRepository;
 		this.itemRepository = itemRepository;
 		this.planRepository = planRepository;
@@ -52,6 +55,7 @@ public class SubscriptionService {
 		this.invoiceService = invoiceService;
 		this.webhookEventPublisher = webhookEventPublisher;
 		this.idempotencyService = idempotencyService;
+		this.auditLogService = auditLogService;
 	}
 
 	@Transactional
@@ -103,6 +107,7 @@ public class SubscriptionService {
 				: null;
 		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_CREATED,
 				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
+		auditLogService.record("subscription.created", "subscription", subscription.getId());
 		return SubscriptionResponse.from(subscription, item, invoice == null ? null : invoice.getId());
 	}
 

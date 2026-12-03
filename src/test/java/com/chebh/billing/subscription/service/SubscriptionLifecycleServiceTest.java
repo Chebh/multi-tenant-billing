@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.shared.security.TenantContext;
 import com.chebh.billing.subscription.domain.Subscription;
@@ -27,8 +28,9 @@ class SubscriptionLifecycleServiceTest {
 	private final TenantService tenantService = mock(TenantService.class);
 	private final WebhookEventPublisher webhookEventPublisher = mock(WebhookEventPublisher.class);
 	private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
+	private final AuditLogService auditLogService = mock(AuditLogService.class);
 	private final SubscriptionLifecycleService service = new SubscriptionLifecycleService(
-			subscriptionService, tenantService, webhookEventPublisher, idempotencyService);
+			subscriptionService, tenantService, webhookEventPublisher, idempotencyService, auditLogService);
 
 	@AfterEach
 	void clearTenantContext() {

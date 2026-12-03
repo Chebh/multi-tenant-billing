@@ -8,6 +8,7 @@ import java.util.function.Supplier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.service.InvoiceService;
 import com.chebh.billing.invoice.service.ProrationService;
@@ -37,23 +38,27 @@ public class ChangePlanService {
 	private final ProrationService prorationService;
 	private final WebhookEventPublisher webhookEventPublisher;
 	private final IdempotencyService idempotencyService;
+	private final AuditLogService auditLogService;
 
 	public ChangePlanService(SubscriptionService subscriptionService, TenantService tenantService,
 			InvoiceService invoiceService, ProrationService prorationService,
-			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService) {
+			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService,
+			AuditLogService auditLogService) {
 		this.subscriptionService = subscriptionService;
 		this.tenantService = tenantService;
 		this.invoiceService = invoiceService;
 		this.prorationService = prorationService;
 		this.webhookEventPublisher = webhookEventPublisher;
 		this.idempotencyService = idempotencyService;
+		this.auditLogService = auditLogService;
 	}
 
 	@Transactional
 	public SubscriptionResponse changePlan(UUID subscriptionId, ChangePlanRequest request) {
 		tenantService.requireActive(TenantContext.requireTenantId());
 		Plan newPlan = subscriptionService.requireActivePlan(request.planId());
-		return update(subscriptionId, newPlan, request.quantity(), request.immediateProration());
+		return update(subscriptionId, newPlan, request.quantity(), request.immediateProration(),
+				"subscription.plan_changed");
 	}
 
 	@Transactional
@@ -69,7 +74,8 @@ public class ChangePlanService {
 		tenantService.requireActive(TenantContext.requireTenantId());
 		SubscriptionItem item = subscriptionService.requireItem(subscriptionId);
 		Plan plan = subscriptionService.requireActivePlan(item.getPlanId());
-		return update(subscriptionId, plan, request.quantity(), request.immediateProration());
+		return update(subscriptionId, plan, request.quantity(), request.immediateProration(),
+				"subscription.quantity_changed");
 	}
 
 	@Transactional
@@ -103,7 +109,7 @@ public class ChangePlanService {
 	}
 
 	private SubscriptionResponse update(UUID subscriptionId, Plan newPlan, int newQuantity,
-			boolean immediateProration) {
+			boolean immediateProration, String auditAction) {
 		Subscription subscription = subscriptionService.requireSubscription(subscriptionId);
 		if (subscription.getStatus() != SubscriptionStatus.ACTIVE || subscription.isCancelAtPeriodEnd()) {
 			throw new ConflictException(ErrorCode.INVALID_STATE,
@@ -134,6 +140,7 @@ public class ChangePlanService {
 		}
 
 		item.changePlan(newPlan.getId(), newQuantity);
+		auditLogService.record(auditAction, "subscription", subscriptionId);
 		webhookEventPublisher.enqueue(WebhookEventType.SUBSCRIPTION_UPDATED,
 				"{\"subscription_id\":\"" + subscription.getId() + "\"}");
 		return SubscriptionResponse.from(subscription, item,

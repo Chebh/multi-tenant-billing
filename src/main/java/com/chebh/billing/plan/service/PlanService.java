@@ -7,6 +7,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PricingModel;
 import com.chebh.billing.plan.repository.PlanRepository;
@@ -25,12 +26,14 @@ public class PlanService {
 	private final PlanRepository planRepository;
 	private final TenantService tenantService;
 	private final IdempotencyService idempotencyService;
+	private final AuditLogService auditLogService;
 
 	public PlanService(PlanRepository planRepository, TenantService tenantService,
-			IdempotencyService idempotencyService) {
+			IdempotencyService idempotencyService, AuditLogService auditLogService) {
 		this.planRepository = planRepository;
 		this.tenantService = tenantService;
 		this.idempotencyService = idempotencyService;
+		this.auditLogService = auditLogService;
 	}
 
 	@Transactional(readOnly = true)
@@ -55,7 +58,9 @@ public class PlanService {
 		Plan plan = new Plan(request.name(), request.code(), request.description(), request.pricingModel(),
 				request.billingInterval(), request.amountMinor(), request.currency(), request.trialDays());
 		try {
-			return planRepository.saveAndFlush(plan);
+			Plan saved = planRepository.saveAndFlush(plan);
+			auditLogService.record("plan.created", "plan", saved.getId());
+			return saved;
 		} catch (DataIntegrityViolationException exception) {
 			throw new ConflictException(ErrorCode.PLAN_CODE_CONFLICT, "A plan with this code already exists");
 		}
@@ -92,7 +97,9 @@ public class PlanService {
 		}
 		request.applyTo(plan);
 		try {
-			return planRepository.saveAndFlush(plan);
+			Plan saved = planRepository.saveAndFlush(plan);
+			auditLogService.record("plan.updated", "plan", saved.getId());
+			return saved;
 		} catch (DataIntegrityViolationException exception) {
 			throw new ConflictException(ErrorCode.PLAN_CODE_CONFLICT, "A plan with this code already exists");
 		}
@@ -103,6 +110,7 @@ public class PlanService {
 		tenantService.requireActive(TenantContext.requireTenantId());
 		Plan plan = requirePlan(id);
 		plan.setActive(active);
+		auditLogService.record(active ? "plan.activated" : "plan.archived", "plan", plan.getId());
 		return plan;
 	}
 

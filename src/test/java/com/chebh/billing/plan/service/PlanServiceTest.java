@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PlanInterval;
@@ -29,7 +30,9 @@ class PlanServiceTest {
 	private final PlanRepository planRepository = mock(PlanRepository.class);
 	private final TenantService tenantService = mock(TenantService.class);
 	private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
-	private final PlanService service = new PlanService(planRepository, tenantService, idempotencyService);
+	private final AuditLogService auditLogService = mock(AuditLogService.class);
+	private final PlanService service = new PlanService(
+			planRepository, tenantService, idempotencyService, auditLogService);
 
 	@AfterEach
 	void clearTenantContext() {

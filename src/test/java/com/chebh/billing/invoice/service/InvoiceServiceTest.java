@@ -16,6 +16,7 @@ import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.domain.InvoiceLine;
 import com.chebh.billing.invoice.domain.InvoiceStatus;
@@ -35,8 +36,10 @@ class InvoiceServiceTest {
 	private final InvoiceLineRepository invoiceLineRepository = mock(InvoiceLineRepository.class);
 	private final InvoiceNumberService invoiceNumberService = mock(InvoiceNumberService.class);
 	private final WebhookEventPublisher webhookEventPublisher = mock(WebhookEventPublisher.class);
+	private final AuditLogService auditLogService = mock(AuditLogService.class);
 	private final InvoiceService service = new InvoiceService(
-			invoiceRepository, invoiceLineRepository, invoiceNumberService, webhookEventPublisher);
+			invoiceRepository, invoiceLineRepository, invoiceNumberService,
+			webhookEventPublisher, auditLogService);
 
 	@Test
 	void flatPriceDoesNotMultiplyBySubscriptionQuantity() {

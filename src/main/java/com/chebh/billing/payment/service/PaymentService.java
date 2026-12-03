@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.domain.InvoiceStatus;
 import com.chebh.billing.invoice.repository.InvoiceRepository;
@@ -32,16 +33,19 @@ public class PaymentService {
 	private final PaymentSimulator paymentSimulator;
 	private final WebhookEventPublisher webhookEventPublisher;
 	private final IdempotencyService idempotencyService;
+	private final AuditLogService auditLogService;
 
 	public PaymentService(InvoiceRepository invoiceRepository, PaymentAttemptRepository attemptRepository,
 			SubscriptionRepository subscriptionRepository, PaymentSimulator paymentSimulator,
-			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService) {
+			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService,
+			AuditLogService auditLogService) {
 		this.invoiceRepository = invoiceRepository;
 		this.attemptRepository = attemptRepository;
 		this.subscriptionRepository = subscriptionRepository;
 		this.paymentSimulator = paymentSimulator;
 		this.webhookEventPublisher = webhookEventPublisher;
 		this.idempotencyService = idempotencyService;
+		this.auditLogService = auditLogService;
 	}
 
 	@Transactional
@@ -61,6 +65,8 @@ public class PaymentService {
 		PaymentAttempt attempt = attemptRepository.saveAndFlush(new PaymentAttempt(invoice.getId(),
 				invoice.getTotalMinor(), invoice.getCurrency(), status,
 				status == PaymentStatus.FAILED ? "Simulated payment failure" : null));
+		auditLogService.record(status == PaymentStatus.SUCCEEDED ? "payment.succeeded" : "payment.failed",
+				"payment_attempt", attempt.getId());
 		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 		if (status == PaymentStatus.SUCCEEDED) {
 			invoice.markPaid(now);
