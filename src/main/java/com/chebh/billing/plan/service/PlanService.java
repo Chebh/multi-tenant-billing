@@ -10,6 +10,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.repository.PlanRepository;
 import com.chebh.billing.plan.web.dto.PlanRequest;
+import com.chebh.billing.payment.service.IdempotencyService;
+import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
@@ -21,10 +23,13 @@ public class PlanService {
 
 	private final PlanRepository planRepository;
 	private final TenantService tenantService;
+	private final IdempotencyService idempotencyService;
 
-	public PlanService(PlanRepository planRepository, TenantService tenantService) {
+	public PlanService(PlanRepository planRepository, TenantService tenantService,
+			IdempotencyService idempotencyService) {
 		this.planRepository = planRepository;
 		this.tenantService = tenantService;
+		this.idempotencyService = idempotencyService;
 	}
 
 	@Transactional(readOnly = true)
@@ -55,6 +60,27 @@ public class PlanService {
 	}
 
 	@Transactional
+	public Plan create(PlanRequest request, String idempotencyKey) {
+		if (idempotencyKey == null || idempotencyKey.isBlank()) {
+			return create(request);
+		}
+		String key = idempotencyKey.trim();
+		if (key.length() > 255) {
+			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+					"Idempotency-Key must be 255 characters or fewer");
+		}
+		String operation = "plan_create";
+		var existing = idempotencyService.reserveOrLoad(key, operation, requestFingerprint(request));
+		if (existing.isPresent()) {
+			tenantService.requireActive(TenantContext.requireTenantId());
+			return requirePlan(existing.get().resourceId());
+		}
+		Plan plan = create(request);
+		idempotencyService.complete(key, operation, plan.getId());
+		return plan;
+	}
+
+	@Transactional
 	public Plan update(UUID id, PlanRequest request) {
 		tenantService.requireActive(TenantContext.requireTenantId());
 		Plan plan = requirePlan(id);
@@ -80,5 +106,16 @@ public class PlanService {
 	private Plan requirePlan(UUID id) {
 		return planRepository.findById(id)
 				.orElseThrow(() -> new ResourceNotFoundException(ErrorCode.PLAN_NOT_FOUND, "Plan not found"));
+	}
+
+	private String requestFingerprint(PlanRequest request) {
+		return field(request.name()) + field(request.code()) + field(request.description())
+				+ field(request.pricingModel().name()) + field(request.billingInterval().name())
+				+ field(Long.toString(request.amountMinor())) + field(request.currency())
+				+ field(Integer.toString(request.trialDays()));
+	}
+
+	private String field(String value) {
+		return value == null ? "-1:" : value.length() + ":" + value;
 	}
 }

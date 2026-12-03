@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -41,8 +42,10 @@ public class PlanController {
 	}
 
 	@PostMapping
-	public ResponseEntity<PlanResponse> create(@Valid @RequestBody PlanRequest request) {
-		PlanResponse response = PlanResponse.from(planService.create(request));
+	public ResponseEntity<PlanResponse> create(
+			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+			@Valid @RequestBody PlanRequest request) {
+		PlanResponse response = PlanResponse.from(planService.create(request, idempotencyKey));
 		return ResponseEntity.created(URI.create("/api/v1/plans/" + response.id())).body(response);
 	}
 
