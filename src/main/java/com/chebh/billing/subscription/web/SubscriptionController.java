@@ -53,23 +53,27 @@ public class SubscriptionController {
 
 	@PatchMapping("/{id}/cancel")
 	public SubscriptionResponse cancel(@PathVariable UUID id,
+			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
 			@Valid @RequestBody CancelSubscriptionRequest request) {
-		return lifecycleService.cancel(id, request);
+		return lifecycleService.cancel(id, request, idempotencyKey);
 	}
 
 	@PostMapping("/{id}/reactivate")
-	public SubscriptionResponse reactivate(@PathVariable UUID id) {
-		return lifecycleService.reactivate(id);
+	public SubscriptionResponse reactivate(@PathVariable UUID id,
+			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey) {
+		return lifecycleService.reactivate(id, idempotencyKey);
 	}
 
 	@PostMapping("/{id}/pause")
-	public SubscriptionResponse pause(@PathVariable UUID id) {
-		return lifecycleService.pause(id);
+	public SubscriptionResponse pause(@PathVariable UUID id,
+			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey) {
+		return lifecycleService.pause(id, idempotencyKey);
 	}
 
 	@PostMapping("/{id}/resume")
-	public SubscriptionResponse resume(@PathVariable UUID id) {
-		return lifecycleService.resume(id);
+	public SubscriptionResponse resume(@PathVariable UUID id,
+			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey) {
+		return lifecycleService.resume(id, idempotencyKey);
 	}
 
 	@PatchMapping("/{id}/plan")
