@@ -60,6 +60,7 @@ class SubscriptionServiceTest {
 		when(subscription.getId()).thenReturn(subscriptionId);
 		SubscriptionItem item = new SubscriptionItem(subscriptionId, planId, 2);
 		TenantContext.setTenantId(tenantId);
+		when(idempotencyService.normalizeKey("create-once")).thenReturn("create-once");
 		when(idempotencyService.reserveOrLoad("create-once", "subscription_create",
 				planId + ":2:14:0")).thenReturn(Optional.of(
 						new IdempotencyService.Reservation(subscriptionId, invoiceId)));

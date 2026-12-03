@@ -15,7 +15,6 @@ import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PlanInterval;
 import com.chebh.billing.plan.repository.PlanRepository;
-import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
@@ -65,13 +64,9 @@ public class SubscriptionService {
 
 	@Transactional
 	public SubscriptionResponse create(SubscriptionCreateRequest request, String idempotencyKey) {
-		if (idempotencyKey == null || idempotencyKey.isBlank()) {
+		String key = idempotencyService.normalizeKey(idempotencyKey);
+		if (key == null) {
 			return createNew(request);
-		}
-		String key = idempotencyKey.trim();
-		if (key.length() > 255) {
-			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-					"Idempotency-Key must be 255 characters or fewer");
 		}
 		String operation = "subscription_create";
 		var existing = idempotencyService.reserveOrLoad(key, operation, requestFingerprint(request));

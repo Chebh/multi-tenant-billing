@@ -88,13 +88,9 @@ public class ChangePlanService {
 
 	private SubscriptionResponse idempotent(String idempotencyKey, String operation,
 			String requestFingerprint, UUID subscriptionId, Supplier<SubscriptionResponse> action) {
-		if (idempotencyKey == null || idempotencyKey.isBlank()) {
+		String key = idempotencyService.normalizeKey(idempotencyKey);
+		if (key == null) {
 			return action.get();
-		}
-		String key = idempotencyKey.trim();
-		if (key.length() > 255) {
-			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-					"Idempotency-Key must be 255 characters or fewer");
 		}
 		var existing = idempotencyService.reserveOrLoad(key, operation, requestFingerprint);
 		if (existing.isPresent()) {

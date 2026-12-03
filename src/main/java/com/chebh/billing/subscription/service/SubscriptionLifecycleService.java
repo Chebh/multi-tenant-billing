@@ -10,7 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.payment.service.IdempotencyService;
-import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.security.TenantContext;
@@ -130,13 +129,9 @@ public class SubscriptionLifecycleService {
 
 	private SubscriptionResponse idempotent(String idempotencyKey, String operation,
 			String requestFingerprint, UUID subscriptionId, Supplier<SubscriptionResponse> action) {
-		if (idempotencyKey == null || idempotencyKey.isBlank()) {
+		String key = idempotencyService.normalizeKey(idempotencyKey);
+		if (key == null) {
 			return action.get();
-		}
-		String key = idempotencyKey.trim();
-		if (key.length() > 255) {
-			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-					"Idempotency-Key must be 255 characters or fewer");
 		}
 		var existing = idempotencyService.reserveOrLoad(key, operation, requestFingerprint);
 		if (existing.isPresent()) {

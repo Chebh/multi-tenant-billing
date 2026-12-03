@@ -62,6 +62,7 @@ class ChangePlanServiceTest {
 		Subscription subscription = mock(Subscription.class);
 		SubscriptionItem item = mock(SubscriptionItem.class);
 		TenantContext.setTenantId(tenantId);
+		when(idempotencyService.normalizeKey("quantity-once")).thenReturn("quantity-once");
 		when(idempotencyService.reserveOrLoad("quantity-once", "subscription_quantity_update",
 				subscriptionId + ":4:true")).thenReturn(Optional.of(
 						new IdempotencyService.Reservation(subscriptionId, invoiceId)));

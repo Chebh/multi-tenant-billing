@@ -88,13 +88,9 @@ public class PaymentService {
 
 	@Transactional
 	public PaymentAttempt simulatePayment(UUID invoiceId, boolean succeed, String idempotencyKey) {
-		if (idempotencyKey == null || idempotencyKey.isBlank()) {
+		String key = idempotencyService.normalizeKey(idempotencyKey);
+		if (key == null) {
 			return simulatePayment(invoiceId, succeed);
-		}
-		String key = idempotencyKey.trim();
-		if (key.length() > 255) {
-			throw new com.chebh.billing.shared.exception.BusinessException(
-					ErrorCode.VALIDATION_ERROR, "Idempotency-Key must be 255 characters or fewer");
 		}
 		String operation = "payment_attempt";
 		String request = invoiceId + ":" + succeed;

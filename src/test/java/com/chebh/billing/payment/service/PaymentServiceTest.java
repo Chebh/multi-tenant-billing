@@ -96,6 +96,7 @@ class PaymentServiceTest {
 		UUID attemptId = UUID.randomUUID();
 		PaymentAttempt existingAttempt = new PaymentAttempt(
 				invoiceId, 1000, "USD", PaymentStatus.SUCCEEDED, null);
+		when(idempotencyService.normalizeKey("once")).thenReturn("once");
 		when(idempotencyService.reserveOrLoad("once", "payment_attempt", invoiceId + ":true"))
 				.thenReturn(Optional.of(new IdempotencyService.Reservation(attemptId, null)));
 		when(attemptRepository.findById(attemptId)).thenReturn(Optional.of(existingAttempt));

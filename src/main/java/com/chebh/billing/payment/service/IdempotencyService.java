@@ -11,6 +11,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.security.TenantContext;
@@ -25,6 +26,18 @@ public class IdempotencyService {
 
 	public IdempotencyService(JdbcTemplate jdbcTemplate) {
 		this.jdbcTemplate = jdbcTemplate;
+	}
+
+	public String normalizeKey(String key) {
+		if (key == null) {
+			return null;
+		}
+		String normalized = key.trim();
+		if (normalized.isEmpty() || normalized.length() > 255) {
+			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+					"Idempotency-Key must be non-blank and 255 characters or fewer");
+		}
+		return normalized;
 	}
 
 	@Transactional

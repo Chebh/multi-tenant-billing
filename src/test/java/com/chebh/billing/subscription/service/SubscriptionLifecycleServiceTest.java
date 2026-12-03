@@ -45,6 +45,7 @@ class SubscriptionLifecycleServiceTest {
 		Subscription subscription = mock(Subscription.class);
 		SubscriptionItem item = mock(SubscriptionItem.class);
 		TenantContext.setTenantId(tenantId);
+		when(idempotencyService.normalizeKey("pause-once")).thenReturn("pause-once");
 		when(idempotencyService.reserveOrLoad("pause-once", "subscription_pause",
 				subscriptionId.toString())).thenReturn(Optional.of(
 						new IdempotencyService.Reservation(subscriptionId, null)));

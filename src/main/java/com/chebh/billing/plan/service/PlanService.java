@@ -68,13 +68,9 @@ public class PlanService {
 
 	@Transactional
 	public Plan create(PlanRequest request, String idempotencyKey) {
-		if (idempotencyKey == null || idempotencyKey.isBlank()) {
+		String key = idempotencyService.normalizeKey(idempotencyKey);
+		if (key == null) {
 			return create(request);
-		}
-		String key = idempotencyKey.trim();
-		if (key.length() > 255) {
-			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-					"Idempotency-Key must be 255 characters or fewer");
 		}
 		String operation = "plan_create";
 		var existing = idempotencyService.reserveOrLoad(key, operation, requestFingerprint(request));

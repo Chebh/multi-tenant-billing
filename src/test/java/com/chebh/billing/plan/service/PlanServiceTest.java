@@ -47,6 +47,7 @@ class PlanServiceTest {
 				PricingModel.FLAT, PlanInterval.MONTHLY, 5000, "USD", 14);
 		Plan existingPlan = mock(Plan.class);
 		TenantContext.setTenantId(tenantId);
+		when(idempotencyService.normalizeKey("plan-once")).thenReturn("plan-once");
 		when(idempotencyService.reserveOrLoad("plan-once", "plan_create",
 				"7:Starter7:STARTER-1:4:FLAT7:MONTHLY4:50003:USD2:14"))
 				.thenReturn(Optional.of(new IdempotencyService.Reservation(planId, null)));
