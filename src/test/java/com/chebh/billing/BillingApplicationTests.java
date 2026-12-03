@@ -22,6 +22,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
@@ -46,6 +49,9 @@ import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PlanInterval;
 import com.chebh.billing.plan.domain.PricingModel;
 import com.chebh.billing.plan.repository.PlanRepository;
+import com.chebh.billing.invoice.repository.InvoiceRepository;
+import com.chebh.billing.subscription.repository.SubscriptionRepository;
+import com.chebh.billing.webhook.repository.WebhookEndpointRepository;
 import com.chebh.billing.shared.security.TenantContext;
 import com.chebh.billing.billing.job.RenewalJob;
 import com.chebh.billing.billing.service.RenewalService;
@@ -75,6 +81,10 @@ class BillingApplicationTests {
 		registry.add("billing.security.jwt.audience", () -> "billing-test");
 		registry.add("billing.webhook.encryption-key", () -> Base64.getEncoder().encodeToString(
 				"abcdefghijklmnopqrstuvwx12345678".getBytes(StandardCharsets.UTF_8)));
+		registry.add("billing.renewal.cron", () -> "-");
+		registry.add("billing.dunning.cron", () -> "-");
+		registry.add("billing.webhook.retry-cron", () -> "-");
+		registry.add("billing.trial-ending.cron", () -> "-");
 	}
 
 	@Autowired
@@ -85,6 +95,15 @@ class BillingApplicationTests {
 
 	@Autowired
 	private PlanRepository planRepository;
+
+	@Autowired
+	private SubscriptionRepository subscriptionRepository;
+
+	@Autowired
+	private InvoiceRepository invoiceRepository;
+
+	@Autowired
+	private WebhookEndpointRepository webhookEndpointRepository;
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -369,6 +388,46 @@ class BillingApplicationTests {
 				.with(tenantJwt(secondTenant))
 				.header("X-Tenant-ID", secondTenant))
 				.andExpect(status().isNotFound());
+
+		String token = signedTenantToken(secondTenant);
+		mockMvc.perform(get("/api/v1/subscriptions/{id}", paidSubscription)
+				.header("Authorization", "Bearer " + token)
+				.header("X-Tenant-ID", secondTenant))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(get("/api/v1/invoices/{id}", paidInvoice)
+				.header("Authorization", "Bearer " + token)
+				.header("X-Tenant-ID", secondTenant))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(get("/api/v1/webhooks")
+				.header("Authorization", "Bearer " + token)
+				.header("X-Tenant-ID", secondTenant))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$").isEmpty());
+		mockMvc.perform(post("/api/v1/webhooks/{id}/disable", endpointId)
+				.header("Authorization", "Bearer " + token)
+				.header("X-Tenant-ID", secondTenant))
+				.andExpect(status().isNotFound());
+		TenantContext.clear();
+		assertEquals(Boolean.FALSE, transactionTemplate.execute(status -> planRepository.findById(planId).isPresent()));
+		assertEquals(Boolean.FALSE, transactionTemplate.execute(status -> subscriptionRepository.findById(paidSubscription).isPresent()));
+		assertEquals(Boolean.FALSE, transactionTemplate.execute(status -> invoiceRepository.findById(paidInvoice).isPresent()));
+		assertEquals(Boolean.FALSE, transactionTemplate.execute(status -> webhookEndpointRepository.findById(endpointId).isPresent()));
+	}
+
+	private String signedTenantToken(UUID tenantId) throws Exception {
+		var encoder = Base64.getUrlEncoder().withoutPadding();
+		String header = encoder.encodeToString("{\"alg\":\"HS256\",\"typ\":\"JWT\"}"
+				.getBytes(StandardCharsets.UTF_8));
+		String payload = encoder.encodeToString(("""
+				{"sub":"integration-test","iss":"https://billing.test/","aud":"billing-test",\
+				"exp":%d,"tenant_id":"%s","scope":"billing:tenant"}
+				""").formatted(java.time.Instant.now().plusSeconds(300).getEpochSecond(), tenantId)
+				.getBytes(StandardCharsets.UTF_8));
+		String input = header + "." + payload;
+		Mac mac = Mac.getInstance("HmacSHA256");
+		mac.init(new SecretKeySpec("01234567890123456789012345678901".getBytes(StandardCharsets.UTF_8),
+				"HmacSHA256"));
+		return input + "." + encoder.encodeToString(mac.doFinal(input.getBytes(StandardCharsets.UTF_8)));
 	}
 
 	@Test
@@ -465,6 +524,12 @@ class BillingApplicationTests {
 			first.get(30, TimeUnit.SECONDS);
 			second.get(30, TimeUnit.SECONDS);
 
+			TenantContext.setTenantId(tenantId);
+			try {
+				assertEquals(0, renewalService.processDueRenewals());
+			} finally {
+				TenantContext.clear();
+			}
 			assertEquals(2, jdbc.queryForObject(
 					"SELECT count(*) FROM invoices WHERE subscription_id = ?",
 					Integer.class, subscriptionId));

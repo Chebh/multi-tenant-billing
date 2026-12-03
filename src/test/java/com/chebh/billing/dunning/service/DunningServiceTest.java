@@ -71,6 +71,19 @@ class DunningServiceTest {
 	}
 
 	@Test
+	void overdueRetriesCannotRunBackToBack() {
+		OffsetDateTime firstAttempt = OffsetDateTime.of(2026, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+		OffsetDateTime now = firstAttempt.plusDays(10);
+		Invoice invoice = pastDueInvoice(UUID.randomUUID(), UUID.randomUUID(), firstAttempt);
+		when(invoiceRepository.findAllByStatus(InvoiceStatus.PAST_DUE)).thenReturn(List.of(invoice));
+		when(attemptRepository.findAllByInvoiceIdOrderByAttemptedAtDesc(invoice.getId()))
+				.thenReturn(List.of(attempt(invoice.getId(), now), attempt(invoice.getId(), firstAttempt)));
+
+		assertEquals(0, service.processDueRetries(now));
+		verifyNoInteractions(paymentService);
+	}
+
+	@Test
 	void marksSubscriptionUnpaidAfterFinalFailedAttempt() {
 		OffsetDateTime firstAttempt = OffsetDateTime.of(2026, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
 		UUID subscriptionId = UUID.randomUUID();

@@ -65,7 +65,9 @@ public class DunningService {
 
 			OffsetDateTime firstAttemptAt = attempts.get(attempts.size() - 1).getAttemptedAt();
 			int retryDay = RETRY_DAYS_FROM_FIRST_ATTEMPT.get(attempts.size() - 1);
-			if (!now.isBefore(firstAttemptAt.plusDays(retryDay))) {
+			OffsetDateTime lastAttemptAt = attempts.get(0).getAttemptedAt();
+			if (!now.isBefore(firstAttemptAt.plusDays(retryDay))
+					&& !now.isBefore(lastAttemptAt.plusDays(1))) {
 				PaymentAttempt retry = paymentService.simulateScheduledPayment(invoice.getId());
 				if (retry.getStatus() == PaymentStatus.FAILED
 						&& attempts.size() + 1 >= MAX_ATTEMPTS) {

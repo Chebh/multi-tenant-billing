@@ -1,9 +1,14 @@
 # multi-tenant-billing
 Multi-tenant SaaS subscription billing engine with plans, proration, invoices, dunning &amp; webhooks (Spring Boot)
 
+[![CI](https://github.com/Chebh/multi-tenant-billing/actions/workflows/ci.yml/badge.svg)](https://github.com/Chebh/multi-tenant-billing/actions/workflows/ci.yml)
+
+For a complete simulated billing flow, see the [walkthrough](docs/walkthrough.md).
+
 ## PostgreSQL
 
-The application uses PostgreSQL and runs Flyway migrations on startup. It requires Java 25 and Docker Compose.
+The application uses Java 25, Spring Boot 4.2.0 and Flyway 12.11.0 (managed by Spring Boot).
+Docker Compose runs PostgreSQL 17; integration tests use PostgreSQL 16 via Testcontainers.
 From PowerShell, set a local development password and start the database:
 
 ```powershell
@@ -98,6 +103,11 @@ dunning retries are implemented. Renewal and dunning jobs run per active tenant.
 occur on days 1, 3, 5, and 7 after the first failed attempt; after the fifth failed attempt the
 subscription becomes `UNPAID`.
 Trial-ending reminders enqueue a webhook event once when the trial expires within three days.
+Overdue dunning retries are spaced at least one day apart, even when a job was delayed.
+
+Amounts are represented as integer minor units (`bigint` in PostgreSQL and `long` in Java).
+Proration calculates with `BigDecimal` and rounds each credit and charge to the nearest minor unit
+using `HALF_UP` before subtracting them. Tax percentages use `numeric(5,2)` and `BigDecimal`.
 
 Scheduled payment outcomes default to success; set `BILLING_SIMULATED_PAYMENT_SUCCESS=false` to
 exercise renewal failures and dunning locally. `BILLING_RENEWAL_CRON` and `BILLING_DUNNING_CRON`
