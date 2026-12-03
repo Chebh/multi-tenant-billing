@@ -1,2 +1,83 @@
 # multi-tenant-billing
 Multi-tenant SaaS subscription billing engine with plans, proration, invoices, dunning &amp; webhooks (Spring Boot)
+
+## PostgreSQL
+
+The application uses PostgreSQL and runs Flyway migrations on startup. It requires Java 25 and Docker Compose.
+From PowerShell, set a local development password and start the database:
+
+```powershell
+$env:POSTGRES_PASSWORD = 'choose-a-local-password'
+$env:DATABASE_PASSWORD = $env:POSTGRES_PASSWORD
+$env:JWT_SECRET = '<base64-encoded random key of at least 32 bytes>'
+$env:JWT_ISSUER = 'https://your-identity-provider/'
+$env:JWT_AUDIENCE = 'multi-tenant-billing'
+docker compose up -d
+docker compose ps
+.\gradlew.bat bootRun
+```
+
+The API uses stateless HS256 JWTs. Configure the signing key, issuer, and audience before starting
+the application. Tenant-scoped access tokens must include a `tenant_id` UUID claim and the request
+must send the same value in `X-Tenant-ID`. Tenant provisioning requires the `billing:admin` scope.
+Tenant-owned JPA entities use Hibernate's tenant discriminator, and tenant context is cleared after
+each request. Do not expose the shared signing key to tenant clients.
+
+The initial management endpoints are:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/v1/tenants` | Provision a tenant (`billing:admin`) |
+| `GET`, `PUT` | `/api/v1/tenants/me` | Read or update the authenticated tenant |
+| `PATCH` | `/api/v1/tenants/me/status` | Update tenant status |
+| `GET`, `POST` | `/api/v1/plans` | List or create plans for the authenticated tenant |
+| `GET`, `PUT` | `/api/v1/plans/{id}` | Read or update a tenant plan |
+| `PATCH` | `/api/v1/plans/{id}/archive` | Archive a plan |
+| `PATCH` | `/api/v1/plans/{id}/activate` | Reactivate a plan |
+| `POST`, `GET` | `/api/v1/subscriptions` | Create or retrieve a subscription |
+| `PATCH` | `/api/v1/subscriptions/{id}/cancel` | Cancel now or at period end |
+| `POST` | `/api/v1/subscriptions/{id}/reactivate` | Reactivate a canceled subscription |
+| `PATCH` | `/api/v1/subscriptions/{id}/plan` | Change plan, optionally invoicing proration immediately |
+| `PATCH` | `/api/v1/subscriptions/{id}/quantity` | Change seat quantity, optionally invoicing proration |
+| `POST` | `/api/v1/subscriptions/{id}/pause` | Pause an active or trialing subscription |
+| `POST` | `/api/v1/subscriptions/{id}/resume` | Resume a paused subscription |
+| `GET` | `/api/v1/invoices/{id}` | Retrieve an invoice and its lines |
+| `PATCH` | `/api/v1/invoices/{id}/finalize` | Finalize a draft invoice |
+| `PATCH` | `/api/v1/invoices/{id}/void` | Void a draft or open invoice |
+| `POST`, `GET` | `/api/v1/invoices/{id}/payment-attempts` | Simulate and list payment attempts |
+
+The database listens on `127.0.0.1:5432` and persists in the `postgres_data` Docker volume.
+`DATABASE_URL` (a JDBC URL) and `DATABASE_USER` default to `jdbc:postgresql://localhost:5432/billing`
+and `billing`. Override them and `DATABASE_PASSWORD` for other deployments. For Compose,
+`POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PORT` can be overridden as well; adjust the
+application settings to match. PostgreSQL's initialization variables only apply to a new volume.
+Use a unique, secure password outside local development and supply it through your deployment's
+secret management.
+
+Run integration tests against a dedicated PostgreSQL database. For the default Compose user,
+create a test database and point the application at it (use the configured user if overridden):
+
+```powershell
+docker compose exec postgres createdb -U billing billing_test
+$env:DATABASE_URL = 'jdbc:postgresql://localhost:5432/billing_test'
+# Set JWT_SECRET, JWT_ISSUER, and JWT_AUDIENCE as shown above if not already set.
+.\gradlew.bat test
+```
+
+The tests run Flyway against that database. Set `DATABASE_USER` and `DATABASE_PASSWORD` to match
+the database credentials, and unset or reset `DATABASE_URL` before running the application again.
+
+Flyway owns schema changes: add a new versioned SQL file under `src/main/resources/db/migration`
+instead of editing an applied migration. Hibernate validates mappings rather than creating tables.
+Plans and subscriptions are tenant-owned, and composite foreign keys prevent references between
+tenants. Tenant-scoped JWTs must match the `X-Tenant-ID` header; Hibernate's tenant discriminator
+scopes JPA queries, and tenant context is cleared at request completion. Tenant/plan management,
+subscription lifecycle, proration invoices, simulated payment attempts, renewal scheduling, and
+dunning retries are implemented. Renewal and dunning jobs run per active tenant. Dunning retries
+occur on days 1, 3, 5, and 7 after the first failed attempt; after the fifth failed attempt the
+subscription becomes `UNPAID`.
+
+Scheduled payment outcomes default to success; set `BILLING_SIMULATED_PAYMENT_SUCCESS=false` to
+exercise renewal failures and dunning locally. `BILLING_RENEWAL_CRON` and `BILLING_DUNNING_CRON`
+override the default schedules. Outbound webhook delivery and other remaining operational
+integrations are still to be built.

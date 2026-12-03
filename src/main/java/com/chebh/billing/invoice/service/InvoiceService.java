@@ -1,0 +1,97 @@
+package com.chebh.billing.invoice.service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.chebh.billing.invoice.domain.Invoice;
+import com.chebh.billing.invoice.domain.InvoiceLine;
+import com.chebh.billing.invoice.domain.InvoiceType;
+import com.chebh.billing.invoice.repository.InvoiceLineRepository;
+import com.chebh.billing.invoice.repository.InvoiceRepository;
+import com.chebh.billing.plan.domain.Plan;
+import com.chebh.billing.shared.exception.ErrorCode;
+import com.chebh.billing.shared.exception.ResourceNotFoundException;
+import com.chebh.billing.subscription.domain.Subscription;
+
+@Service
+public class InvoiceService {
+
+	private final InvoiceRepository invoiceRepository;
+	private final InvoiceLineRepository invoiceLineRepository;
+	private final InvoiceNumberService invoiceNumberService;
+
+	public InvoiceService(InvoiceRepository invoiceRepository, InvoiceLineRepository invoiceLineRepository,
+			InvoiceNumberService invoiceNumberService) {
+		this.invoiceRepository = invoiceRepository;
+		this.invoiceLineRepository = invoiceLineRepository;
+		this.invoiceNumberService = invoiceNumberService;
+	}
+
+	@Transactional
+	public Invoice createSubscriptionInvoice(Subscription subscription, Plan plan, int quantity) {
+		long subtotal = Math.multiplyExact(plan.getAmountMinor(), quantity);
+		BigDecimal taxPercentage = subscription.getTaxPercentage();
+		long tax = calculateTax(subtotal, taxPercentage);
+		return create(subscription.getId(), InvoiceType.SUBSCRIPTION, plan.getCurrency(), subtotal, tax,
+				taxPercentage, quantity, plan.getName() + " subscription", subscription.getCurrentPeriodStart(),
+				subscription.getCurrentPeriodEnd());
+	}
+
+	@Transactional
+	public Optional<Invoice> createProrationInvoice(Subscription subscription, Plan plan,
+			long netMinor, OffsetDateTime periodStart, OffsetDateTime periodEnd) {
+		if (netMinor == 0) {
+			return Optional.empty();
+		}
+		BigDecimal taxPercentage = subscription.getTaxPercentage();
+		long tax = calculateTax(netMinor, taxPercentage);
+		Invoice invoice = create(subscription.getId(), InvoiceType.PRORATION, plan.getCurrency(),
+				netMinor, tax, taxPercentage, 1, "Proration for plan change to " + plan.getName(),
+				periodStart, periodEnd);
+		return Optional.of(invoice);
+	}
+
+	@Transactional(readOnly = true)
+	public Invoice get(UUID id) {
+		return invoiceRepository.findById(id)
+				.orElseThrow(() -> new ResourceNotFoundException(ErrorCode.INVOICE_NOT_FOUND, "Invoice not found"));
+	}
+
+	@Transactional(readOnly = true)
+	public List<Invoice> listForSubscription(UUID subscriptionId) {
+		return invoiceRepository.findAllBySubscriptionIdOrderByCreatedAtDesc(subscriptionId);
+	}
+
+	@Transactional(readOnly = true)
+	public List<InvoiceLine> getLines(UUID invoiceId) {
+		return invoiceLineRepository.findAllByInvoiceIdOrderByCreatedAtAsc(invoiceId);
+	}
+
+	private Invoice create(UUID subscriptionId, InvoiceType type, String currency, long subtotalMinor,
+			long taxMinor, BigDecimal taxPercentage, int quantity, String description,
+			OffsetDateTime periodStart, OffsetDateTime periodEnd) {
+		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+		Invoice invoice = new Invoice(subscriptionId, invoiceNumberService.nextNumber(), type, currency,
+				subtotalMinor, taxMinor, taxPercentage, Math.addExact(subtotalMinor, taxMinor),
+				now, now.plusDays(30));
+		invoice.finalizeInvoice(now);
+		Invoice saved = invoiceRepository.saveAndFlush(invoice);
+		invoiceLineRepository.save(new InvoiceLine(saved.getId(), description, quantity, subtotalMinor,
+				periodStart, periodEnd));
+		return saved;
+	}
+
+	private long calculateTax(long amountMinor, BigDecimal percentage) {
+		return BigDecimal.valueOf(amountMinor).multiply(percentage)
+				.divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
+				.longValueExact();
+	}
+}

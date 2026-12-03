@@ -1,0 +1,83 @@
+package com.chebh.billing.dunning.service;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.chebh.billing.invoice.domain.Invoice;
+import com.chebh.billing.invoice.domain.InvoiceStatus;
+import com.chebh.billing.invoice.repository.InvoiceRepository;
+import com.chebh.billing.payment.domain.PaymentAttempt;
+import com.chebh.billing.payment.domain.PaymentStatus;
+import com.chebh.billing.payment.repository.PaymentAttemptRepository;
+import com.chebh.billing.payment.service.PaymentService;
+import com.chebh.billing.subscription.domain.Subscription;
+import com.chebh.billing.subscription.domain.SubscriptionStatus;
+import com.chebh.billing.subscription.repository.SubscriptionRepository;
+
+@Service
+public class DunningService {
+
+	private static final List<Integer> RETRY_DAYS_FROM_FIRST_ATTEMPT = List.of(1, 3, 5, 7);
+	private static final int MAX_ATTEMPTS = RETRY_DAYS_FROM_FIRST_ATTEMPT.size() + 1;
+
+	private final InvoiceRepository invoiceRepository;
+	private final PaymentAttemptRepository attemptRepository;
+	private final SubscriptionRepository subscriptionRepository;
+	private final PaymentService paymentService;
+
+	public DunningService(InvoiceRepository invoiceRepository,
+			PaymentAttemptRepository attemptRepository,
+			SubscriptionRepository subscriptionRepository,
+			PaymentService paymentService) {
+		this.invoiceRepository = invoiceRepository;
+		this.attemptRepository = attemptRepository;
+		this.subscriptionRepository = subscriptionRepository;
+		this.paymentService = paymentService;
+	}
+
+	@Transactional
+	public int processDueRetries() {
+		return processDueRetries(OffsetDateTime.now(ZoneOffset.UTC));
+	}
+
+	int processDueRetries(OffsetDateTime now) {
+		int processed = 0;
+		for (Invoice invoice : invoiceRepository.findAllByStatus(InvoiceStatus.PAST_DUE)) {
+			List<PaymentAttempt> attempts = attemptRepository
+					.findAllByInvoiceIdOrderByAttemptedAtDesc(invoice.getId());
+			if (attempts.isEmpty() || attempts.get(0).getStatus() != PaymentStatus.FAILED) {
+				continue;
+			}
+			if (attempts.size() >= MAX_ATTEMPTS) {
+				markSubscriptionUnpaid(invoice);
+				processed++;
+				continue;
+			}
+
+			OffsetDateTime firstAttemptAt = attempts.get(attempts.size() - 1).getAttemptedAt();
+			int retryDay = RETRY_DAYS_FROM_FIRST_ATTEMPT.get(attempts.size() - 1);
+			if (!now.isBefore(firstAttemptAt.plusDays(retryDay))) {
+				PaymentAttempt retry = paymentService.simulateScheduledPayment(invoice.getId());
+				if (retry.getStatus() == PaymentStatus.FAILED
+						&& attempts.size() + 1 >= MAX_ATTEMPTS) {
+					markSubscriptionUnpaid(invoice);
+				}
+				processed++;
+			}
+		}
+		return processed;
+	}
+
+	private void markSubscriptionUnpaid(Invoice invoice) {
+		if (invoice.getSubscriptionId() == null) {
+			return;
+		}
+		subscriptionRepository.findById(invoice.getSubscriptionId())
+				.filter(subscription -> subscription.getStatus() != SubscriptionStatus.CANCELED)
+				.ifPresent(Subscription::markUnpaid);
+	}
+}

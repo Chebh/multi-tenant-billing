@@ -1,13 +1,13 @@
-package com.chebh.multi_tenant_billing;
+package com.chebh.billing;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
-public class MultiTenantBillingApplication {
+public class BillingApplication {
 
 	public static void main(String[] args) {
-		SpringApplication.run(MultiTenantBillingApplication.class, args);
+		SpringApplication.run(BillingApplication.class, args);
 	}
 
 }
