@@ -35,6 +35,9 @@ public class Subscription extends BaseEntity {
 	@Column(name = "trial_reminder_sent_at")
 	private OffsetDateTime trialReminderSentAt;
 
+	@Column(name = "pending_proration_minor", nullable = false)
+	private long pendingProrationMinor;
+
 	@Column(name = "canceled_at")
 	private OffsetDateTime canceledAt;
 
@@ -78,6 +81,10 @@ public class Subscription extends BaseEntity {
 
 	public OffsetDateTime getTrialReminderSentAt() {
 		return trialReminderSentAt;
+	}
+
+	public long getPendingProrationMinor() {
+		return pendingProrationMinor;
 	}
 
 	public OffsetDateTime getCanceledAt() {
@@ -127,6 +134,14 @@ public class Subscription extends BaseEntity {
 
 	public void markTrialReminderSent(OffsetDateTime at) {
 		trialReminderSentAt = at;
+	}
+
+	public void addPendingProration(long amountMinor) {
+		pendingProrationMinor = Math.addExact(pendingProrationMinor, amountMinor);
+	}
+
+	public void clearPendingProration() {
+		pendingProrationMinor = 0;
 	}
 
 	public void markActive() {

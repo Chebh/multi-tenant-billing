@@ -54,7 +54,10 @@ The initial management endpoints are:
 | `POST` | `/api/v1/webhooks/deliveries/{deliveryId}/retry` | Manually retry a failed delivery |
 
 Flat plans charge once regardless of subscription quantity; per-seat plans multiply the unit
-price by quantity. Usage-based plans are reserved but rejected until usage metering is enabled.
+price by quantity. Plan and quantity changes either invoice proration immediately or carry the
+adjustment as a separate line on the next renewal invoice. Zero-total and credit invoices are
+settled without a payment attempt. Usage-based plans are reserved but rejected until usage metering
+is enabled.
 
 The database listens on `127.0.0.1:5432` and persists in the `postgres_data` Docker volume.
 `DATABASE_URL` (a JDBC URL) and `DATABASE_USER` default to `jdbc:postgresql://localhost:5432/billing`

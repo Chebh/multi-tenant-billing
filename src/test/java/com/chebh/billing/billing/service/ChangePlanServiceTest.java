@@ -113,4 +113,38 @@ class ChangePlanServiceTest {
 		verify(prorationService).calculate(
 				eq(1_000L), eq(1), eq(2_000L), eq(1), any(), any(), any());
 	}
+
+	@Test
+	void deferredPlanChangeStoresProrationForTheNextInvoice() {
+		UUID tenantId = UUID.randomUUID();
+		UUID subscriptionId = UUID.randomUUID();
+		UUID oldPlanId = UUID.randomUUID();
+		UUID newPlanId = UUID.randomUUID();
+		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+		Subscription subscription = new Subscription(
+				SubscriptionStatus.ACTIVE, now.minusDays(15), now.plusDays(15), null, BigDecimal.ZERO);
+		SubscriptionItem item = new SubscriptionItem(subscriptionId, oldPlanId, 5);
+		Plan oldPlan = mock(Plan.class);
+		Plan newPlan = mock(Plan.class);
+		TenantContext.setTenantId(tenantId);
+		when(subscriptionService.requireActivePlan(newPlanId)).thenReturn(newPlan);
+		when(subscriptionService.requireSubscription(subscriptionId)).thenReturn(subscription);
+		when(subscriptionService.requireItem(subscriptionId)).thenReturn(item);
+		when(subscriptionService.requirePlan(oldPlanId)).thenReturn(oldPlan);
+		when(oldPlan.getPricingModel()).thenReturn(PricingModel.FLAT);
+		when(newPlan.getPricingModel()).thenReturn(PricingModel.FLAT);
+		when(oldPlan.getAmountMinor()).thenReturn(1_000L);
+		when(newPlan.getAmountMinor()).thenReturn(2_000L);
+		when(oldPlan.getBillingInterval()).thenReturn(PlanInterval.MONTHLY);
+		when(newPlan.getBillingInterval()).thenReturn(PlanInterval.MONTHLY);
+		when(oldPlan.getCurrency()).thenReturn("USD");
+		when(newPlan.getCurrency()).thenReturn("USD");
+		when(prorationService.calculate(eq(1_000L), eq(1), eq(2_000L), eq(1),
+				any(), any(), any())).thenReturn(new ProrationService.ProrationResult(500, 1_000, 500));
+
+		service.changePlan(subscriptionId, new ChangePlanRequest(newPlanId, 20, false));
+
+		assertEquals(500, subscription.getPendingProrationMinor());
+		verify(invoiceService, never()).createProrationInvoice(any(), any(), anyLong(), any(), any());
+	}
 }

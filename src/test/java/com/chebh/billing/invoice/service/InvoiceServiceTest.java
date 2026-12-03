@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -17,6 +18,7 @@ import org.mockito.ArgumentCaptor;
 
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.domain.InvoiceLine;
+import com.chebh.billing.invoice.domain.InvoiceStatus;
 import com.chebh.billing.invoice.repository.InvoiceLineRepository;
 import com.chebh.billing.invoice.repository.InvoiceRepository;
 import com.chebh.billing.plan.domain.Plan;
@@ -67,12 +69,49 @@ class InvoiceServiceTest {
 	}
 
 	@Test
+	void nextSubscriptionInvoiceIncludesAndClearsDeferredProration() {
+		when(invoiceNumberService.nextNumber()).thenReturn("INV-ACME-000001");
+		when(invoiceRepository.saveAndFlush(any(Invoice.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+		Subscription subscription = subscription();
+		subscription.addPendingProration(500);
+
+		Invoice invoice = service.createSubscriptionInvoice(
+				subscription, plan(PricingModel.PER_SEAT), 3);
+
+		ArgumentCaptor<InvoiceLine> line = ArgumentCaptor.forClass(InvoiceLine.class);
+		verify(invoiceLineRepository, times(2)).save(line.capture());
+		assertEquals(3_500, invoice.getSubtotalMinor());
+		assertEquals(3, line.getAllValues().get(0).getQuantity());
+		assertEquals(3_000, line.getAllValues().get(0).getAmountMinor());
+		assertEquals("Deferred proration adjustment", line.getAllValues().get(1).getDescription());
+		assertEquals(1, line.getAllValues().get(1).getQuantity());
+		assertEquals(500, line.getAllValues().get(1).getAmountMinor());
+		assertEquals(0, subscription.getPendingProrationMinor());
+	}
+
+	@Test
 	void rejectsUsagePricingUntilUsageMeteringIsEnabled() {
 		assertThrows(BusinessException.class, () -> service.createSubscriptionInvoice(
 				subscription(), plan(PricingModel.USAGE), 5));
 
 		verify(invoiceNumberService, never()).nextNumber();
 		verify(invoiceRepository, never()).saveAndFlush(any(Invoice.class));
+	}
+
+	@Test
+	void creditInvoiceIsSettledWithoutPaymentAttempt() {
+		when(invoiceNumberService.nextNumber()).thenReturn("INV-ACME-000001");
+		when(invoiceRepository.saveAndFlush(any(Invoice.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+		Subscription subscription = subscription();
+		subscription.addPendingProration(-4_000);
+
+		Invoice invoice = service.createSubscriptionInvoice(
+				subscription, plan(PricingModel.PER_SEAT), 3);
+
+		assertEquals(-1_000, invoice.getTotalMinor());
+		assertEquals(InvoiceStatus.PAID, invoice.getStatus());
 	}
 
 	private Subscription subscription() {

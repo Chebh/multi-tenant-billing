@@ -121,14 +121,16 @@ public class ChangePlanService {
 		}
 
 		Invoice prorationInvoice = null;
+		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+		ProrationService.ProrationResult proration = prorationService.calculate(
+				oldPlan.getAmountMinor(), oldBilledQuantity,
+				newPlan.getAmountMinor(), newBilledQuantity,
+				subscription.getCurrentPeriodStart(), subscription.getCurrentPeriodEnd(), now);
 		if (immediateProration) {
-			OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-			ProrationService.ProrationResult proration = prorationService.calculate(
-					oldPlan.getAmountMinor(), oldBilledQuantity,
-					newPlan.getAmountMinor(), newBilledQuantity,
-					subscription.getCurrentPeriodStart(), subscription.getCurrentPeriodEnd(), now);
 			prorationInvoice = invoiceService.createProrationInvoice(subscription, newPlan,
 					proration.netMinor(), now, subscription.getCurrentPeriodEnd()).orElse(null);
+		} else {
+			subscription.addPendingProration(proration.netMinor());
 		}
 
 		item.changePlan(newPlan.getId(), newQuantity);

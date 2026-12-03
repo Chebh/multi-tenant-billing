@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.chebh.billing.invoice.domain.Invoice;
+import com.chebh.billing.invoice.domain.InvoiceStatus;
 import com.chebh.billing.invoice.service.InvoiceService;
 import com.chebh.billing.payment.service.PaymentService;
 import com.chebh.billing.plan.domain.Plan;
@@ -83,7 +84,9 @@ public class RenewalService {
 			OffsetDateTime periodEnd = nextPeriod(periodStart, plan.getBillingInterval());
 			subscription.renew(periodStart, periodEnd);
 			Invoice invoice = invoiceService.createSubscriptionInvoice(subscription, plan, item.getQuantity());
-			paymentService.simulateScheduledPayment(invoice.getId());
+			if (invoice.getStatus() == InvoiceStatus.OPEN) {
+				paymentService.simulateScheduledPayment(invoice.getId());
+			}
 			processed++;
 			if (subscription.getStatus() == SubscriptionStatus.PAST_DUE) {
 				break;

@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.chebh.billing.invoice.domain.Invoice;
+import com.chebh.billing.invoice.domain.InvoiceStatus;
 import com.chebh.billing.invoice.domain.InvoiceType;
 import com.chebh.billing.invoice.service.InvoiceService;
 import com.chebh.billing.payment.service.PaymentService;
@@ -56,6 +57,7 @@ class RenewalServiceTest {
 		ReflectionTestUtils.setField(plan, "id", planId);
 		Invoice invoice = new Invoice(subscriptionId, "INV-TEST", InvoiceType.SUBSCRIPTION,
 				"USD", 7500, 0, BigDecimal.ZERO, 7500, now, now.plusDays(30));
+		invoice.finalizeInvoice(now);
 		ReflectionTestUtils.setField(invoice, "id", invoiceId);
 
 		when(subscriptionRepository.findAllByStatusAndCurrentPeriodEndLessThanEqual(
@@ -93,6 +95,37 @@ class RenewalServiceTest {
 		assertEquals(SubscriptionStatus.CANCELED, subscription.getStatus());
 		verify(invoiceService, never()).createSubscriptionInvoice(
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt());
+		verify(paymentService, never()).simulateScheduledPayment(org.mockito.ArgumentMatchers.any());
+	}
+
+	@Test
+	void autoSettledCreditInvoiceDoesNotAttemptPayment() {
+		OffsetDateTime now = OffsetDateTime.of(2026, 2, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+		OffsetDateTime oldPeriodEnd = now.minusDays(2);
+		UUID subscriptionId = UUID.randomUUID();
+		UUID planId = UUID.randomUUID();
+		Subscription subscription = new Subscription(
+				SubscriptionStatus.ACTIVE, oldPeriodEnd.minusMonths(1), oldPeriodEnd, null, BigDecimal.ZERO);
+		ReflectionTestUtils.setField(subscription, "id", subscriptionId);
+		SubscriptionItem item = new SubscriptionItem(subscriptionId, planId, 3);
+		Plan plan = new Plan("Pro", "PRO", null, PricingModel.PER_SEAT,
+				PlanInterval.MONTHLY, 2500, "USD", 0);
+		ReflectionTestUtils.setField(plan, "id", planId);
+		Invoice invoice = new Invoice(subscriptionId, "INV-TEST", InvoiceType.SUBSCRIPTION,
+				"USD", -500, 0, BigDecimal.ZERO, -500, now, now.plusDays(30));
+		invoice.finalizeInvoice(now);
+		invoice.markPaid(now);
+
+		when(subscriptionRepository.findAllByStatusAndCurrentPeriodEndLessThanEqual(
+				SubscriptionStatus.ACTIVE, now)).thenReturn(List.of(subscription));
+		when(subscriptionRepository.findAllByStatusAndCurrentPeriodEndLessThanEqual(
+				SubscriptionStatus.TRIALING, now)).thenReturn(List.of());
+		when(itemRepository.findBySubscriptionId(subscriptionId)).thenReturn(Optional.of(item));
+		when(planRepository.findById(planId)).thenReturn(Optional.of(plan));
+		when(invoiceService.createSubscriptionInvoice(subscription, plan, 3)).thenReturn(invoice);
+
+		assertEquals(1, service.processDueRenewals(now));
+
 		verify(paymentService, never()).simulateScheduledPayment(org.mockito.ArgumentMatchers.any());
 	}
 }

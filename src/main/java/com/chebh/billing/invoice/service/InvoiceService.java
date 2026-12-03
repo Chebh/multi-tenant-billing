@@ -50,12 +50,18 @@ public class InvoiceService {
 			case USAGE -> throw new BusinessException(ErrorCode.INVALID_STATE,
 					"Usage-based plans require usage metering, which is not enabled");
 		};
-		long subtotal = Math.multiplyExact(plan.getAmountMinor(), billedQuantity);
+		long recurringSubtotal = Math.multiplyExact(plan.getAmountMinor(), billedQuantity);
+		long deferredProration = subscription.getPendingProrationMinor();
+		long subtotal = Math.addExact(recurringSubtotal, deferredProration);
 		BigDecimal taxPercentage = subscription.getTaxPercentage();
 		long tax = calculateTax(subtotal, taxPercentage);
-		return create(subscription.getId(), InvoiceType.SUBSCRIPTION, plan.getCurrency(), subtotal, tax,
-				taxPercentage, billedQuantity, plan.getName() + " subscription", subscription.getCurrentPeriodStart(),
-				subscription.getCurrentPeriodEnd());
+		Invoice invoice = create(subscription.getId(), InvoiceType.SUBSCRIPTION, plan.getCurrency(), subtotal, tax,
+				taxPercentage, billedQuantity, plan.getName() + " subscription",
+				subscription.getCurrentPeriodStart(), subscription.getCurrentPeriodEnd(), deferredProration);
+		if (deferredProration != 0) {
+			subscription.clearPendingProration();
+		}
+		return invoice;
 	}
 
 	@Transactional
@@ -91,16 +97,33 @@ public class InvoiceService {
 	private Invoice create(UUID subscriptionId, InvoiceType type, String currency, long subtotalMinor,
 			long taxMinor, BigDecimal taxPercentage, int quantity, String description,
 			OffsetDateTime periodStart, OffsetDateTime periodEnd) {
+		return create(subscriptionId, type, currency, subtotalMinor, taxMinor, taxPercentage,
+				quantity, description, periodStart, periodEnd, 0);
+	}
+
+	private Invoice create(UUID subscriptionId, InvoiceType type, String currency, long subtotalMinor,
+			long taxMinor, BigDecimal taxPercentage, int quantity, String description,
+			OffsetDateTime periodStart, OffsetDateTime periodEnd, long deferredProration) {
 		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 		Invoice invoice = new Invoice(subscriptionId, invoiceNumberService.nextNumber(), type, currency,
 				subtotalMinor, taxMinor, taxPercentage, Math.addExact(subtotalMinor, taxMinor),
 				now, now.plusDays(30));
 		invoice.finalizeInvoice(now);
 		Invoice saved = invoiceRepository.saveAndFlush(invoice);
-		invoiceLineRepository.save(new InvoiceLine(saved.getId(), description, quantity, subtotalMinor,
+		long recurringSubtotal = Math.subtractExact(subtotalMinor, deferredProration);
+		invoiceLineRepository.save(new InvoiceLine(saved.getId(), description, quantity, recurringSubtotal,
 				periodStart, periodEnd));
+		if (deferredProration != 0) {
+			invoiceLineRepository.save(new InvoiceLine(saved.getId(), "Deferred proration adjustment", 1,
+					deferredProration, periodStart, periodEnd));
+		}
 		webhookEventPublisher.enqueue(WebhookEventType.INVOICE_CREATED,
 				"{\"invoice_id\":\"" + saved.getId() + "\",\"total_minor\":" + saved.getTotalMinor() + "}");
+		if (saved.getTotalMinor() <= 0) {
+			saved.markPaid(now);
+			webhookEventPublisher.enqueue(WebhookEventType.INVOICE_PAID,
+					"{\"invoice_id\":\"" + saved.getId() + "\"}");
+		}
 		return saved;
 	}
 
@@ -109,4 +132,5 @@ public class InvoiceService {
 				.divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
 				.longValueExact();
 	}
+
 }
