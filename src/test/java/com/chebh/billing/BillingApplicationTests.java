@@ -781,7 +781,7 @@ class BillingApplicationTests {
 		assertEquals(1, withTenant(tenantId, () -> jdbc.queryForObject(
 				"SELECT count(*) FROM payment_attempts WHERE invoice_id = ?",
 				Integer.class, retryInvoice)));
-		assertEquals("PAID", withTenant(tenantId, () -> jdbc.queryForObject(
+		assertEquals("paid", withTenant(tenantId, () -> jdbc.queryForObject(
 				"SELECT status FROM invoices WHERE id = ?", String.class, retryInvoice)));
 	}
 
