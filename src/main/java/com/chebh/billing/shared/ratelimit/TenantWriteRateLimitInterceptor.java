@@ -30,7 +30,7 @@ public class TenantWriteRateLimitInterceptor implements HandlerInterceptor {
 	@Override
 	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
 		if (!"POST".equals(request.getMethod())
-				|| !isRateLimitedPath(request.getServletPath())) {
+				|| !isRateLimitedPath(pathWithinApplication(request))) {
 			return true;
 		}
 
@@ -44,6 +44,10 @@ public class TenantWriteRateLimitInterceptor implements HandlerInterceptor {
 	private boolean isRateLimitedPath(String path) {
 		PathContainer requestPath = PathContainer.parsePath(path);
 		return RATE_LIMITED_POST_PATHS.stream().anyMatch(pattern -> pattern.matches(requestPath));
+	}
+
+	private String pathWithinApplication(HttpServletRequest request) {
+		return request.getRequestURI().substring(request.getContextPath().length());
 	}
 
 	private static PathPattern parse(String pattern) {
