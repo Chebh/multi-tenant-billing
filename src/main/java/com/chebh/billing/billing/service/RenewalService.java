@@ -2,9 +2,12 @@ package com.chebh.billing.billing.service;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,19 +37,25 @@ public class RenewalService {
 	private final InvoiceService invoiceService;
 	private final PaymentService paymentService;
 	private final UsageBillingService usageBillingService;
+	private final Timer renewalLag;
 
 	public RenewalService(SubscriptionRepository subscriptionRepository,
 			SubscriptionItemRepository itemRepository,
 			PlanRepository planRepository,
 			InvoiceService invoiceService,
 			PaymentService paymentService,
-			UsageBillingService usageBillingService) {
+			UsageBillingService usageBillingService,
+			MeterRegistry meterRegistry) {
 		this.subscriptionRepository = subscriptionRepository;
 		this.itemRepository = itemRepository;
 		this.planRepository = planRepository;
 		this.invoiceService = invoiceService;
 		this.paymentService = paymentService;
 		this.usageBillingService = usageBillingService;
+		this.renewalLag = Timer.builder("billing.renewal.lag")
+				.description("Time between a subscription renewal becoming due and processing")
+				.publishPercentileHistogram()
+				.register(meterRegistry);
 	}
 
 	@Transactional
@@ -69,6 +78,12 @@ public class RenewalService {
 	}
 
 	private int renew(Subscription subscription, OffsetDateTime now) {
+		if (subscription.getCurrentPeriodEnd() != null) {
+			Duration lag = Duration.between(subscription.getCurrentPeriodEnd(), now);
+			if (!lag.isNegative()) {
+				renewalLag.record(lag);
+			}
+		}
 		if (subscription.isCancelAtPeriodEnd()) {
 			subscription.cancelImmediately(now, subscription.getCancellationReason());
 			return 1;

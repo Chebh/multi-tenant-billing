@@ -1,0 +1,57 @@
+name: Database backup and restore drill
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 15
+    env:
+      BILLING_BACKUP_DIR: /var/backups/multi-tenant-billing
+      BILLING_COMPOSE_PROJECT_NAME: ${{ vars.BILLING_COMPOSE_PROJECT_NAME }}
+      POSTGRES_DB: ${{ vars.BILLING_POSTGRES_DB }}
+      POSTGRES_USER: ${{ vars.BILLING_POSTGRES_USER }}
+      POSTGRES_PASSWORD: ${{ secrets.BILLING_POSTGRES_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Back up the Compose database
+        run: bash scripts/backup-billing-db.sh
+
+  weekly-restore-drill:
+    if: github.event_name == 'schedule' && github.event.schedule == '0 3 * * 0'
+    needs: backup
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 45
+    env:
+      BILLING_BACKUP_DIR: /var/backups/multi-tenant-billing
+      BILLING_COMPOSE_PROJECT_NAME: ${{ vars.BILLING_COMPOSE_PROJECT_NAME }}
+      POSTGRES_DB: ${{ vars.BILLING_POSTGRES_DB }}
+      POSTGRES_USER: ${{ vars.BILLING_POSTGRES_USER }}
+      POSTGRES_PASSWORD: ${{ secrets.BILLING_POSTGRES_PASSWORD }}
+      DATABASE_USER: ${{ vars.BILLING_DATABASE_USER }}
+      DATABASE_PASSWORD: ${{ secrets.BILLING_DATABASE_PASSWORD }}
+      POSTGRES_PORT: ${{ vars.BILLING_POSTGRES_PORT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Restore newest dump into a clean PostgreSQL 16 and run the drill
+        run: |
+          backup_file=$(find "$BILLING_BACKUP_DIR" -type f -name 'billing-*.dump' -printf '%T@ %p\n' |
+            sort -nr | head -n 1 | cut -d' ' -f2-)
+          if [[ -z "$backup_file" ]]; then
+            echo "No billing backup found in $BILLING_BACKUP_DIR" >&2
+            exit 1
+          fi
+          BACKUP_FILE="$backup_file" bash scripts/restore-drill.sh

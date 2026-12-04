@@ -17,6 +17,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.domain.InvoiceStatus;
 import com.chebh.billing.invoice.domain.InvoiceType;
@@ -37,8 +39,26 @@ class DunningServiceTest {
 	private final SubscriptionRepository subscriptionRepository = mock(SubscriptionRepository.class);
 	private final PaymentService paymentService = mock(PaymentService.class);
 	private final WebhookEventPublisher webhookEventPublisher = mock(WebhookEventPublisher.class);
+	private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 	private final DunningService service = new DunningService(
-			invoiceRepository, attemptRepository, subscriptionRepository, paymentService, webhookEventPublisher);
+			invoiceRepository, attemptRepository, subscriptionRepository, paymentService, webhookEventPublisher,
+			meterRegistry);
+
+	@Test
+	void recordsAgesForOpenInvoices() {
+		OffsetDateTime issuedAt = OffsetDateTime.of(2026, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+		Invoice invoice = new Invoice(null, "INV-OPEN", InvoiceType.SUBSCRIPTION,
+				"USD", BigDecimal.valueOf(1000), BigDecimal.ZERO, BigDecimal.ZERO,
+				BigDecimal.valueOf(1000), issuedAt, issuedAt.plusDays(30));
+		invoice.finalizeInvoice(issuedAt);
+		when(invoiceRepository.findAllByStatus(InvoiceStatus.OPEN)).thenReturn(List.of(invoice));
+
+		assertEquals(0, service.processDueRetries(issuedAt.plusHours(12)));
+
+		assertEquals(1, meterRegistry.timer("billing.invoice.open.age").count());
+		assertEquals(43200.0, meterRegistry.timer("billing.invoice.open.age")
+				.totalTime(java.util.concurrent.TimeUnit.SECONDS));
+	}
 
 	@Test
 	void retriesOnceTheConfiguredDayIsReached() {

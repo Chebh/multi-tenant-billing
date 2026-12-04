@@ -1,5 +1,6 @@
 package com.chebh.billing.invoice.repository;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -13,4 +14,6 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
 	List<Invoice> findAllBySubscriptionIdOrderByCreatedAtDesc(UUID subscriptionId);
 
 	List<Invoice> findAllByStatus(InvoiceStatus status);
+
+	boolean existsByStatusAndDueAtBefore(InvoiceStatus status, OffsetDateTime dueAt);
 }

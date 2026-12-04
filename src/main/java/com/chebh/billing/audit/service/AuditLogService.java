@@ -27,6 +27,8 @@ public class AuditLogService {
 
 	@Transactional
 	public AuditLog recordForTenant(UUID tenantId, String action, String entityType, UUID entityId) {
+		jdbcTemplate.queryForObject("SELECT set_config('app.tenant_id', ?, true)", String.class,
+				tenantId.toString());
 		UUID id = UUID.randomUUID();
 		OffsetDateTime createdAt = OffsetDateTime.now(ZoneOffset.UTC);
 		jdbcTemplate.update("""

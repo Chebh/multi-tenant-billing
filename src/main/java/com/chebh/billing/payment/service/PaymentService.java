@@ -5,6 +5,9 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +31,8 @@ import com.chebh.billing.webhook.service.WebhookEventPublisher;
 @Service
 public class PaymentService {
 
+	private static final Logger LOGGER = LoggerFactory.getLogger(PaymentService.class);
+
 	private final InvoiceRepository invoiceRepository;
 	private final PaymentAttemptRepository attemptRepository;
 	private final SubscriptionRepository subscriptionRepository;
@@ -35,11 +40,12 @@ public class PaymentService {
 	private final WebhookEventPublisher webhookEventPublisher;
 	private final IdempotencyService idempotencyService;
 	private final AuditLogService auditLogService;
+	private final MeterRegistry meterRegistry;
 
 	public PaymentService(InvoiceRepository invoiceRepository, PaymentAttemptRepository attemptRepository,
 			SubscriptionRepository subscriptionRepository, PaymentSimulator paymentSimulator,
 			WebhookEventPublisher webhookEventPublisher, IdempotencyService idempotencyService,
-			AuditLogService auditLogService) {
+			AuditLogService auditLogService, MeterRegistry meterRegistry) {
 		this.invoiceRepository = invoiceRepository;
 		this.attemptRepository = attemptRepository;
 		this.subscriptionRepository = subscriptionRepository;
@@ -47,6 +53,7 @@ public class PaymentService {
 		this.webhookEventPublisher = webhookEventPublisher;
 		this.idempotencyService = idempotencyService;
 		this.auditLogService = auditLogService;
+		this.meterRegistry = meterRegistry;
 	}
 
 	@Transactional
@@ -63,6 +70,8 @@ public class PaymentService {
 		}
 
 		PaymentStatus status = paymentSimulator.simulate(succeed);
+		meterRegistry.counter("billing.payment", "result",
+				status == PaymentStatus.SUCCEEDED ? "success" : "failure").increment();
 		PaymentAttempt attempt = attemptRepository.saveAndFlush(new PaymentAttempt(invoice.getId(),
 				invoice.getTotalMinor(), invoice.getCurrency(), status,
 				status == PaymentStatus.FAILED ? "Simulated payment failure" : null));
@@ -75,6 +84,7 @@ public class PaymentService {
 			webhookEventPublisher.enqueue(WebhookEventType.INVOICE_PAID,
 					"{\"invoice_id\":\"" + invoice.getId() + "\"}");
 		} else {
+			LOGGER.warn("billing.alert payment.failure invoiceId={}", invoice.getId());
 			invoice.markPastDue();
 			applyFailedPayment(invoice);
 			webhookEventPublisher.enqueue(WebhookEventType.INVOICE_PAYMENT_FAILED,

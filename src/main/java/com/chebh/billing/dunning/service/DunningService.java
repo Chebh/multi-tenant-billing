@@ -2,8 +2,11 @@ package com.chebh.billing.dunning.service;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.Duration;
 import java.util.List;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,17 +34,23 @@ public class DunningService {
 	private final SubscriptionRepository subscriptionRepository;
 	private final PaymentService paymentService;
 	private final WebhookEventPublisher webhookEventPublisher;
+	private final Timer openInvoiceAge;
 
 	public DunningService(InvoiceRepository invoiceRepository,
 			PaymentAttemptRepository attemptRepository,
 			SubscriptionRepository subscriptionRepository,
 			PaymentService paymentService,
-			WebhookEventPublisher webhookEventPublisher) {
+			WebhookEventPublisher webhookEventPublisher,
+			MeterRegistry meterRegistry) {
 		this.invoiceRepository = invoiceRepository;
 		this.attemptRepository = attemptRepository;
 		this.subscriptionRepository = subscriptionRepository;
 		this.paymentService = paymentService;
 		this.webhookEventPublisher = webhookEventPublisher;
+		this.openInvoiceAge = Timer.builder("billing.invoice.open.age")
+				.description("Age of invoices that are currently open or past due")
+				.publishPercentileHistogram()
+				.register(meterRegistry);
 	}
 
 	@Transactional
@@ -50,6 +59,7 @@ public class DunningService {
 	}
 
 	int processDueRetries(OffsetDateTime now) {
+		recordOpenInvoiceAges(now);
 		int processed = 0;
 		for (Invoice invoice : invoiceRepository.findAllByStatus(InvoiceStatus.PAST_DUE)) {
 			List<PaymentAttempt> attempts = attemptRepository
@@ -77,6 +87,20 @@ public class DunningService {
 			}
 		}
 		return processed;
+	}
+
+	private void recordOpenInvoiceAges(OffsetDateTime now) {
+		for (InvoiceStatus status : List.of(InvoiceStatus.OPEN, InvoiceStatus.PAST_DUE)) {
+			for (Invoice invoice : invoiceRepository.findAllByStatus(status)) {
+				if (invoice.getIssuedAt() == null) {
+					continue;
+				}
+				Duration age = Duration.between(invoice.getIssuedAt(), now);
+				if (!age.isNegative()) {
+					openInvoiceAge.record(age);
+				}
+			}
+		}
 	}
 
 	private void markSubscriptionUnpaid(Invoice invoice) {

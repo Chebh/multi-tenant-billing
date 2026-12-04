@@ -15,6 +15,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 import com.chebh.billing.audit.service.AuditLogService;
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.domain.InvoiceStatus;
@@ -39,9 +41,10 @@ class PaymentServiceTest {
 	private final WebhookEventPublisher webhookEventPublisher = mock(WebhookEventPublisher.class);
 	private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
 	private final AuditLogService auditLogService = mock(AuditLogService.class);
+	private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 	private final PaymentService service = new PaymentService(
 			invoiceRepository, attemptRepository, subscriptionRepository, simulator,
-			webhookEventPublisher, idempotencyService, auditLogService);
+			webhookEventPublisher, idempotencyService, auditLogService, meterRegistry);
 
 	@Test
 	void successfulPaymentPaysInvoiceAndActivatesSubscription() {
@@ -59,6 +62,7 @@ class PaymentServiceTest {
 		assertEquals(PaymentStatus.SUCCEEDED, attempt.getStatus());
 		assertEquals(InvoiceStatus.PAID, invoice.getStatus());
 		assertEquals(SubscriptionStatus.ACTIVE, subscription.getStatus());
+		assertEquals(1.0, meterRegistry.counter("billing.payment", "result", "success").count());
 		verify(attemptRepository).saveAndFlush(any(PaymentAttempt.class));
 	}
 
@@ -78,6 +82,7 @@ class PaymentServiceTest {
 		assertEquals(PaymentStatus.FAILED, attempt.getStatus());
 		assertEquals(InvoiceStatus.PAST_DUE, invoice.getStatus());
 		assertEquals(SubscriptionStatus.PAST_DUE, subscription.getStatus());
+		assertEquals(1.0, meterRegistry.counter("billing.payment", "result", "failure").count());
 	}
 
 	@Test

@@ -58,6 +58,28 @@ persisting payload secrets.
 OpenAPI 3 is served at `/v3/api-docs`; Swagger UI is available at `/swagger-ui/index.html` and
 requires an authenticated token.
 
+## Metrics
+
+The authenticated `/actuator/prometheus` endpoint exposes these billing metrics:
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `billing.renewal.lag` | Timer | Time from a renewal becoming due to its processing |
+| `billing.webhook.delivery` | Counter (`result=success\|failure`) | Outcome of each delivery attempt |
+| `billing.payment` | Counter (`result=success\|failure`) | Outcome of each payment attempt |
+| `billing.invoice.open.age` | Timer | Age since issue of open and past-due invoices, sampled during dunning runs |
+
+Micrometer renders dotted metric names in Prometheus format with underscores. Configure the
+scraper to use `/actuator/prometheus` and provide an authenticated application token.
+
+## Alerts
+
+The lock-protected alert evaluator writes warning logs prefixed with `billing.alert` when a
+renewal has not completed for two hours, webhook failures exceed 20% for 15 minutes, or an
+open invoice is past due. Each condition logs when it becomes active and can log again after it
+clears and recurs. Payment failures emit an immediate `billing.alert payment.failure` warning.
+`BILLING_ALERTS_CRON` overrides the default one-minute evaluation schedule.
+
 The initial management endpoints are:
 
 | Method | Path | Purpose |
@@ -107,9 +129,13 @@ enabled to exercise migrations, API billing flows, tenant isolation, concurrent 
 renewal locking, webhook outbox dispatch, and usage invoicing. CI runs both unit and PostgreSQL
 integration tests on pushes and pull requests.
 For Bash, run `JAVA_TOOL_OPTIONS='-Dbilling.integration=true' ./gradlew test --no-daemon`.
+For nightly database backups and the weekly PostgreSQL 16 restore drill, see
+[database operations](docs/database-operations.md).
 
 Flyway owns schema changes: add a new versioned SQL file under `src/main/resources/db/migration`
 instead of editing an applied migration. Hibernate validates mappings rather than creating tables.
+Tenant-owned tables also enforce PostgreSQL row-level security. The app connects as the separate
+non-superuser `DATABASE_USER`; Compose creates it during first database initialization.
 Plans and subscriptions are tenant-owned, and composite foreign keys prevent references between
 tenants. Tenant-scoped JWTs must match the `X-Tenant-ID` header; Hibernate's tenant discriminator
 scopes JPA queries, and tenant context is cleared at request completion. Tenant/plan management,

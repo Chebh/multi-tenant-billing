@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
+import com.chebh.billing.shared.observability.BillingAlertService;
 import com.chebh.billing.webhook.domain.DeliveryStatus;
 import com.chebh.billing.webhook.domain.WebhookDelivery;
 import com.chebh.billing.webhook.domain.WebhookEndpoint;
@@ -35,17 +36,19 @@ public class WebhookDeliveryService {
 	private final WebhookUrlValidator urlValidator;
 	private final WebhookSecretCipher secretCipher;
 	private final CloseableHttpClient httpClient;
+	private final BillingAlertService billingAlertService;
 
 	public WebhookDeliveryService(WebhookDeliveryRepository deliveryRepository,
 			WebhookEndpointRepository endpointRepository, WebhookSigner signer,
 			WebhookUrlValidator urlValidator, WebhookSecretCipher secretCipher,
-			CloseableHttpClient httpClient) {
+			CloseableHttpClient httpClient, BillingAlertService billingAlertService) {
 		this.deliveryRepository = deliveryRepository;
 		this.endpointRepository = endpointRepository;
 		this.signer = signer;
 		this.urlValidator = urlValidator;
 		this.secretCipher = secretCipher;
 		this.httpClient = httpClient;
+		this.billingAlertService = billingAlertService;
 	}
 
 	@Transactional
@@ -60,6 +63,7 @@ public class WebhookDeliveryService {
 							ErrorCode.WEBHOOK_NOT_FOUND, "Webhook endpoint not found"));
 			if (!endpoint.isEnabled()) {
 				delivery.markFailed(410, null, "Endpoint is disabled", null, delivery.getAttemptCount());
+				recordDeliveryResult("failure");
 				continue;
 			}
 			deliver(delivery, endpoint, now);
@@ -102,6 +106,7 @@ public class WebhookDeliveryService {
 			});
 			if (response.statusCode() >= 200 && response.statusCode() < 300) {
 				delivery.markSucceeded(response.statusCode(), response.body());
+				recordDeliveryResult("success");
 			} else {
 				markFailed(delivery, endpoint, now, response.statusCode(), response.body(),
 						"Endpoint returned HTTP " + response.statusCode());
@@ -121,5 +126,10 @@ public class WebhookDeliveryService {
 		long delaySeconds = Math.min(3600L, 30L << Math.min(delivery.getAttemptCount() - 1, 7));
 		delivery.markFailed(status, body, error,
 				now.plusSeconds(delaySeconds), endpoint.getMaxAttempts());
+		recordDeliveryResult("failure");
+	}
+
+	private void recordDeliveryResult(String result) {
+		billingAlertService.recordWebhookDeliveryResult(result);
 	}
 }

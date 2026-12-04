@@ -16,6 +16,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 import com.chebh.billing.invoice.domain.Invoice;
 import com.chebh.billing.invoice.domain.InvoiceStatus;
 import com.chebh.billing.invoice.domain.InvoiceType;
@@ -40,9 +42,10 @@ class RenewalServiceTest {
 	private final InvoiceService invoiceService = mock(InvoiceService.class);
 	private final PaymentService paymentService = mock(PaymentService.class);
 	private final UsageBillingService usageBillingService = mock(UsageBillingService.class);
+	private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 	private final RenewalService service = new RenewalService(
 			subscriptionRepository, itemRepository, planRepository, invoiceService,
-			paymentService, usageBillingService);
+			paymentService, usageBillingService, meterRegistry);
 
 	@Test
 	void renewsDueSubscriptionAndChargesItsNextPeriod() {
@@ -77,6 +80,8 @@ class RenewalServiceTest {
 		assertEquals(SubscriptionStatus.ACTIVE, subscription.getStatus());
 		assertEquals(oldPeriodEnd, subscription.getCurrentPeriodStart());
 		assertEquals(oldPeriodEnd.plusMonths(1), subscription.getCurrentPeriodEnd());
+		assertEquals(1, meterRegistry.timer("billing.renewal.lag").count());
+		assertEquals(172800.0, meterRegistry.timer("billing.renewal.lag").totalTime(java.util.concurrent.TimeUnit.SECONDS));
 		verify(paymentService).simulateScheduledPayment(invoiceId);
 	}
 

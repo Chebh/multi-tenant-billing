@@ -71,18 +71,18 @@ public class TenantFilter extends OncePerRequestFilter {
 			return;
 		}
 
-		Tenant tenant = tenantRepository.findById(tenantId).orElse(null);
-		if (tenant == null) {
-			writeProblem(response, HttpStatus.NOT_FOUND, "Tenant not found", "TENANT_NOT_FOUND");
-			return;
-		}
-		if (tenant.getStatus() == TenantStatus.CANCELLED) {
-			writeProblem(response, HttpStatus.FORBIDDEN, "Tenant is cancelled", "TENANT_CANCELLED");
-			return;
-		}
-
 		TenantContext.setTenantId(tenantId);
 		try {
+			Tenant tenant = tenantRepository.findById(tenantId).orElse(null);
+			if (tenant == null) {
+				writeProblem(response, HttpStatus.NOT_FOUND, "Tenant not found", "TENANT_NOT_FOUND");
+				return;
+			}
+			if (tenant.getStatus() == TenantStatus.CANCELLED) {
+				writeProblem(response, HttpStatus.FORBIDDEN, "Tenant is cancelled", "TENANT_CANCELLED");
+				return;
+			}
+
 			filterChain.doFilter(request, response);
 		} finally {
 			TenantContext.clear();
