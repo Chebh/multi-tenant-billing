@@ -14,7 +14,7 @@ From PowerShell, set a local development password and start the database:
 ```powershell
 $env:POSTGRES_PASSWORD = 'choose-a-local-password'
 $env:DATABASE_PASSWORD = $env:POSTGRES_PASSWORD
-$env:JWT_SECRET = '<base64-encoded random key of at least 32 bytes>'
+$env:JWT_JWK_SET_URI = 'https://your-identity-provider/.well-known/jwks.json'
 $env:JWT_ISSUER = 'https://your-identity-provider/'
 $env:JWT_AUDIENCE = 'multi-tenant-billing'
 $env:WEBHOOK_ENCRYPTION_KEY = '<base64-encoded random 32-byte key>'
@@ -28,7 +28,7 @@ For Bash:
 ```bash
 export POSTGRES_PASSWORD='choose-a-local-password'
 export DATABASE_PASSWORD="$POSTGRES_PASSWORD"
-export JWT_SECRET='<base64-encoded random key of at least 32 bytes>'
+export JWT_JWK_SET_URI='https://your-identity-provider/.well-known/jwks.json'
 export JWT_ISSUER='https://your-identity-provider/'
 export JWT_AUDIENCE='multi-tenant-billing'
 export WEBHOOK_ENCRYPTION_KEY='<base64-encoded random 32-byte key>'
@@ -37,11 +37,16 @@ docker compose ps
 ./gradlew bootRun
 ```
 
-The API uses stateless HS256 JWTs. Configure the signing key, issuer, and audience before starting
-the application. Tenant-scoped access tokens must include a `tenant_id` UUID claim and the request
-must send the same value in `X-Tenant-ID`. Tenant provisioning requires the `billing:admin` scope.
-Tenant-owned JPA entities use Hibernate's tenant discriminator, and tenant context is cleared after
-each request. Do not expose the shared signing key to tenant clients.
+By default, the API validates RS256 JWTs against the configured issuer's JWKS. Set the JWKS URI,
+issuer, and audience before starting. Tenant-scoped access tokens must include a `tenant_id` UUID
+claim and the request must send the same value in `X-Tenant-ID`. Tenant provisioning requires the
+`billing:admin` scope. Tenant-owned JPA entities use Hibernate's tenant discriminator, and tenant
+context is cleared after each request.
+
+The walkthrough's locally signed HS256 tokens are development-only. To use them, set
+`JWT_SECRET` to a Base64-encoded random key of at least 32 bytes and start with the `local` Spring
+profile (for example, `.\gradlew.bat bootRun --args='--spring.profiles.active=local'`). The local
+profile is not enabled by default; a production deployment must use the issuer's JWKS.
 Webhook signing secrets are encrypted with AES-256-GCM using `WEBHOOK_ENCRYPTION_KEY`; use a
 separate key from `JWT_SECRET`, keep it in a secret manager, and back it up with the database.
 To rotate it, deploy a new `WEBHOOK_ENCRYPTION_KEY` alongside

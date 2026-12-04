@@ -16,6 +16,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.io.IOException;
+import java.math.BigInteger;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+import java.security.interfaces.RSAPublicKey;
 import java.time.Duration;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
@@ -23,6 +30,7 @@ import java.net.URI;
 import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -97,10 +105,14 @@ class BillingApplicationTests {
 	private static final String EXTERNAL_DATABASE_URL = System.getProperty("billing.integration.database-url");
 	private static final String TEST_DATABASE_USER = "billing_app";
 	private static final String TEST_DATABASE_PASSWORD = UUID.randomUUID().toString();
+	private static final String TEST_JWT_SECRET = Base64.getEncoder().encodeToString(
+			"01234567890123456789012345678901".getBytes(StandardCharsets.UTF_8));
 	private static final String TEST_WEBHOOK_ENCRYPTION_KEY = Base64.getEncoder().encodeToString(
 			"abcdefghijklmnopqrstuvwx12345678".getBytes(StandardCharsets.UTF_8));
 	private static final String ROTATED_WEBHOOK_ENCRYPTION_KEY = Base64.getEncoder().encodeToString(
 			"fedcba9876543210FEDCBA9876543210".getBytes(StandardCharsets.UTF_8));
+	private static final KeyPair JWT_KEY_PAIR = generateJwtKeyPair();
+	private static final HttpServer JWKS_SERVER = startJwksServer();
 	private static final PostgreSQLContainer<?> POSTGRES = EXTERNAL_DATABASE_URL == null
 			? new PostgreSQLContainer<>("postgres:16-alpine").withStartupTimeout(Duration.ofMinutes(10))
 			: null;
@@ -132,6 +144,7 @@ class BillingApplicationTests {
 
 	@AfterAll
 	static void stopPostgres() {
+		JWKS_SERVER.stop(0);
 		if (POSTGRES != null) {
 			POSTGRES.stop();
 		}
@@ -142,8 +155,8 @@ class BillingApplicationTests {
 		registry.add("spring.datasource.url", BillingApplicationTests::databaseUrl);
 		registry.add("spring.datasource.username", BillingApplicationTests::databaseUsername);
 		registry.add("spring.datasource.password", BillingApplicationTests::databasePassword);
-		registry.add("billing.security.jwt.secret", () -> Base64.getEncoder().encodeToString(
-				"01234567890123456789012345678901".getBytes(StandardCharsets.UTF_8)));
+		registry.add("billing.security.jwt.jwk-set-uri", BillingApplicationTests::jwksUri);
+		registry.add("billing.security.jwt.secret", () -> TEST_JWT_SECRET);
 		registry.add("billing.security.jwt.issuer", () -> "https://billing.test/");
 		registry.add("billing.security.jwt.audience", () -> "billing-test");
 		registry.add("billing.webhook.encryption-key", () -> TEST_WEBHOOK_ENCRYPTION_KEY);
@@ -676,6 +689,10 @@ class BillingApplicationTests {
 				.header("Authorization", "Bearer " + token)
 				.header("X-Tenant-ID", secondTenant))
 				.andExpect(status().isNotFound());
+		mockMvc.perform(get("/api/v1/webhooks")
+				.header("Authorization", "Bearer " + hmacSignedTenantToken(secondTenant))
+				.header("X-Tenant-ID", secondTenant))
+				.andExpect(status().isUnauthorized());
 		TenantContext.clear();
 		assertEquals(Boolean.FALSE, transactionTemplate.execute(status -> planRepository.findById(planId).isPresent()));
 		assertEquals(Boolean.FALSE, transactionTemplate.execute(status -> subscriptionRepository.findById(paidSubscription).isPresent()));
@@ -684,6 +701,23 @@ class BillingApplicationTests {
 	}
 
 	private String signedTenantToken(UUID tenantId) throws Exception {
+		var encoder = Base64.getUrlEncoder().withoutPadding();
+		String header = encoder.encodeToString(
+				"{\"alg\":\"RS256\",\"typ\":\"JWT\",\"kid\":\"billing-test-key\"}"
+				.getBytes(StandardCharsets.UTF_8));
+		String payload = encoder.encodeToString(("""
+				{"sub":"integration-test","iss":"https://billing.test/","aud":"billing-test",\
+				"exp":%d,"tenant_id":"%s","scope":"billing:tenant"}
+				""").formatted(java.time.Instant.now().plusSeconds(300).getEpochSecond(), tenantId)
+				.getBytes(StandardCharsets.UTF_8));
+		String input = header + "." + payload;
+		Signature signature = Signature.getInstance("SHA256withRSA");
+		signature.initSign(JWT_KEY_PAIR.getPrivate());
+		signature.update(input.getBytes(StandardCharsets.US_ASCII));
+		return input + "." + encoder.encodeToString(signature.sign());
+	}
+
+	private String hmacSignedTenantToken(UUID tenantId) throws Exception {
 		var encoder = Base64.getUrlEncoder().withoutPadding();
 		String header = encoder.encodeToString("{\"alg\":\"HS256\",\"typ\":\"JWT\"}"
 				.getBytes(StandardCharsets.UTF_8));
@@ -694,9 +728,58 @@ class BillingApplicationTests {
 				.getBytes(StandardCharsets.UTF_8));
 		String input = header + "." + payload;
 		Mac mac = Mac.getInstance("HmacSHA256");
-		mac.init(new SecretKeySpec("01234567890123456789012345678901".getBytes(StandardCharsets.UTF_8),
-				"HmacSHA256"));
-		return input + "." + encoder.encodeToString(mac.doFinal(input.getBytes(StandardCharsets.UTF_8)));
+		mac.init(new SecretKeySpec(Base64.getDecoder().decode(TEST_JWT_SECRET), "HmacSHA256"));
+		return input + "." + encoder.encodeToString(mac.doFinal(input.getBytes(StandardCharsets.US_ASCII)));
+	}
+
+	private static KeyPair generateJwtKeyPair() {
+		try {
+			KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+			generator.initialize(2048);
+			return generator.generateKeyPair();
+		} catch (GeneralSecurityException exception) {
+			throw new ExceptionInInitializerError(exception);
+		}
+	}
+
+	private static HttpServer startJwksServer() {
+		try {
+			HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+			byte[] jwks = jwksDocument().getBytes(StandardCharsets.UTF_8);
+			server.createContext("/jwks", exchange -> {
+				exchange.getResponseHeaders().set("Content-Type", "application/json");
+				exchange.sendResponseHeaders(200, jwks.length);
+				try (var responseBody = exchange.getResponseBody()) {
+					responseBody.write(jwks);
+				}
+			});
+			server.start();
+			return server;
+		} catch (IOException exception) {
+			throw new ExceptionInInitializerError(exception);
+		}
+	}
+
+	private static String jwksDocument() {
+		RSAPublicKey publicKey = (RSAPublicKey) JWT_KEY_PAIR.getPublic();
+		return """
+				{"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":"billing-test-key",\
+				"n":"%s","e":"%s"}]}
+				""".formatted(base64Url(unsigned(publicKey.getModulus())),
+				base64Url(unsigned(publicKey.getPublicExponent())));
+	}
+
+	private static byte[] unsigned(BigInteger integer) {
+		byte[] bytes = integer.toByteArray();
+		return bytes[0] == 0 ? Arrays.copyOfRange(bytes, 1, bytes.length) : bytes;
+	}
+
+	private static String base64Url(byte[] bytes) {
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+	}
+
+	private static String jwksUri() {
+		return "http://127.0.0.1:" + JWKS_SERVER.getAddress().getPort() + "/jwks";
 	}
 
 	private void assertSignedDeliveryReceived(UUID tenantId, UUID endpointId, String expectedEvent) throws Exception {

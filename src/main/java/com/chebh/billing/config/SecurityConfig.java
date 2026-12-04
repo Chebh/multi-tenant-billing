@@ -9,6 +9,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -17,6 +18,7 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtValidators;
@@ -59,7 +61,23 @@ public class SecurityConfig {
 	}
 
 	@Bean
-	JwtDecoder jwtDecoder(
+	@Profile("!local")
+	JwtDecoder issuerJwtDecoder(
+			@Value("${billing.security.jwt.jwk-set-uri:}") String jwkSetUri,
+			@Value("${billing.security.jwt.issuer}") String issuer,
+			@Value("${billing.security.jwt.audience}") String audience) {
+		if (jwkSetUri.isBlank()) {
+			throw new IllegalStateException("JWT_JWK_SET_URI is required unless the local profile is active");
+		}
+		NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri)
+				.jwsAlgorithm(SignatureAlgorithm.RS256)
+				.build();
+		return configureValidators(decoder, issuer, audience);
+	}
+
+	@Bean
+	@Profile("local")
+	JwtDecoder localJwtDecoder(
 			@Value("${billing.security.jwt.secret}") String encodedSecret,
 			@Value("${billing.security.jwt.issuer}") String issuer,
 			@Value("${billing.security.jwt.audience}") String audience) {
@@ -76,6 +94,10 @@ public class SecurityConfig {
 		NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(secretKey)
 				.macAlgorithm(MacAlgorithm.HS256)
 				.build();
+		return configureValidators(decoder, issuer, audience);
+	}
+
+	private JwtDecoder configureValidators(NimbusJwtDecoder decoder, String issuer, String audience) {
 		OAuth2TokenValidator<Jwt> audienceValidator = token -> token.getAudience().contains(audience)
 				? OAuth2TokenValidatorResult.success()
 				: OAuth2TokenValidatorResult.failure(

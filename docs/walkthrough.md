@@ -1,7 +1,12 @@
 # Billing walkthrough
 
-Start PostgreSQL and the application as described in the README. This example uses local HS256
-tokens and simulated payments; it is not a production authentication setup.
+Start PostgreSQL as described in the README. For this walkthrough only, set `JWT_SECRET` to a
+Base64-encoded random key of at least 32 bytes, keep `JWT_ISSUER` and `JWT_AUDIENCE` set, and start
+the application with the `local` Spring profile
+(`.\gradlew.bat bootRun --args='--spring.profiles.active=local'` in PowerShell, or
+`./gradlew bootRun --args='--spring.profiles.active=local'` in Bash). This example uses locally
+signed HS256 tokens and simulated payments; it is not a production authentication setup. The
+default profile validates RS256 tokens against the configured issuer's JWKS.
 
 For webhook delivery, provide a publicly reachable HTTPS reverse proxy you control that forwards
 to `127.0.0.1:8089` on this machine. The application intentionally rejects localhost, private
