@@ -919,6 +919,44 @@ class BillingApplicationTests {
 
 	@Test
 	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void renewalRecoversAfterAnInstanceDiesWithAnExpiredLockWithoutCreatingDuplicates() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		UUID tenantId = provisionTenant(
+				"recover-" + suffix.substring(0, 8), "recover-tenant-" + suffix);
+		String code = "RECOVER_" + suffix.substring(0, 8).toUpperCase();
+		UUID planId = createPlan(tenantId, code, "recover-plan-" + suffix);
+		UUID subscriptionId = createSubscription(tenantId, planId, "recover-sub-" + suffix);
+		withTenant(tenantId, () -> {
+			jdbc.update("UPDATE plans SET pricing_model = 'per_seat' WHERE id = ?", planId);
+			jdbc.update("UPDATE subscription_items SET quantity = 3 WHERE subscription_id = ?", subscriptionId);
+			jdbc.update("UPDATE subscriptions SET current_period_start = now() - interval '2 months', "
+					+ "current_period_end = now() - interval '1 minute' WHERE id = ?", subscriptionId);
+			return null;
+		});
+
+		jdbc.update("""
+				INSERT INTO shedlock (name, lock_until, locked_at, locked_by)
+				VALUES ('subscriptionRenewalJob', now() - interval '1 second',
+						now() - interval '15 minutes', 'terminated-instance')
+				ON CONFLICT (name) DO UPDATE SET
+					lock_until = EXCLUDED.lock_until,
+					locked_at = EXCLUDED.locked_at,
+					locked_by = EXCLUDED.locked_by
+				""");
+
+		renewalJob.processRenewals();
+
+		assertEquals(2, withTenant(tenantId, () -> jdbc.queryForObject(
+				"SELECT count(*) FROM invoices WHERE subscription_id = ?",
+				Integer.class, subscriptionId)));
+		assertEquals(1, withTenant(tenantId, () -> jdbc.queryForObject(
+				"SELECT count(*) FROM invoices WHERE subscription_id = ? AND subtotal_minor = 9000",
+				Integer.class, subscriptionId)));
+		assertEquals(0, withTenant(tenantId, renewalService::processDueRenewals));
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	void subscriptionRetriesReturnOriginalResponseAndRejectChangedRequests() throws Exception {
 		String suffix = UUID.randomUUID().toString();
 		UUID tenantId = provisionTenant("sub-" + suffix.substring(0, 8), "sub-tenant-" + suffix);
