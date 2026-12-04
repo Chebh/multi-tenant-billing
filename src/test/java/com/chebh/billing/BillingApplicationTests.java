@@ -97,6 +97,10 @@ class BillingApplicationTests {
 	private static final String EXTERNAL_DATABASE_URL = System.getProperty("billing.integration.database-url");
 	private static final String TEST_DATABASE_USER = "billing_app";
 	private static final String TEST_DATABASE_PASSWORD = UUID.randomUUID().toString();
+	private static final String TEST_WEBHOOK_ENCRYPTION_KEY = Base64.getEncoder().encodeToString(
+			"abcdefghijklmnopqrstuvwx12345678".getBytes(StandardCharsets.UTF_8));
+	private static final String ROTATED_WEBHOOK_ENCRYPTION_KEY = Base64.getEncoder().encodeToString(
+			"fedcba9876543210FEDCBA9876543210".getBytes(StandardCharsets.UTF_8));
 	private static final PostgreSQLContainer<?> POSTGRES = EXTERNAL_DATABASE_URL == null
 			? new PostgreSQLContainer<>("postgres:16-alpine").withStartupTimeout(Duration.ofMinutes(10))
 			: null;
@@ -142,8 +146,7 @@ class BillingApplicationTests {
 				"01234567890123456789012345678901".getBytes(StandardCharsets.UTF_8)));
 		registry.add("billing.security.jwt.issuer", () -> "https://billing.test/");
 		registry.add("billing.security.jwt.audience", () -> "billing-test");
-		registry.add("billing.webhook.encryption-key", () -> Base64.getEncoder().encodeToString(
-				"abcdefghijklmnopqrstuvwx12345678".getBytes(StandardCharsets.UTF_8)));
+		registry.add("billing.webhook.encryption-key", () -> TEST_WEBHOOK_ENCRYPTION_KEY);
 		registry.add("billing.renewal.cron", () -> "-");
 		registry.add("billing.dunning.cron", () -> "-");
 		registry.add("billing.webhook.retry-cron", () -> "-");
@@ -597,7 +600,8 @@ class BillingApplicationTests {
 				"SELECT count(*) FROM webhook_deliveries WHERE tenant_id = ? AND endpoint_id = ? "
 						+ "AND event_type = 'invoice.paid' AND source_event_id IS NOT NULL",
 				Integer.class, firstTenant, endpointId)));
-		assertSignedDeliveryReceived(firstTenant, endpointId, "invoice.paid");
+		assertSignedDeliveryReceived(firstTenant, endpointId, "invoice.paid",
+				new WebhookSecretCipher(ROTATED_WEBHOOK_ENCRYPTION_KEY, TEST_WEBHOOK_ENCRYPTION_KEY));
 
 		UUID failedSubscription = createSubscription(firstTenant, planId, "failed-" + suffix);
 		UUID failedInvoice = invoiceId(firstTenant, failedSubscription);
@@ -696,6 +700,11 @@ class BillingApplicationTests {
 	}
 
 	private void assertSignedDeliveryReceived(UUID tenantId, UUID endpointId, String expectedEvent) throws Exception {
+		assertSignedDeliveryReceived(tenantId, endpointId, expectedEvent, webhookSecretCipher);
+	}
+
+	private void assertSignedDeliveryReceived(UUID tenantId, UUID endpointId, String expectedEvent,
+			WebhookSecretCipher deliverySecretCipher) throws Exception {
 		HttpServer receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 		AtomicReference<String> body = new AtomicReference<>();
 		AtomicReference<String> signature = new AtomicReference<>();
@@ -717,7 +726,7 @@ class BillingApplicationTests {
 			double successfulDeliveriesBefore = meterRegistry.counter(
 					"billing.webhook.delivery", "result", "success").count();
 			var deliveryService = new WebhookDeliveryService(webhookDeliveryRepository,
-					webhookEndpointRepository, webhookSigner, validator, webhookSecretCipher, client,
+					webhookEndpointRepository, webhookSigner, validator, deliverySecretCipher, client,
 					billingAlertService);
 			TenantContext.setTenantId(tenantId);
 			try {

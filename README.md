@@ -44,6 +44,11 @@ Tenant-owned JPA entities use Hibernate's tenant discriminator, and tenant conte
 each request. Do not expose the shared signing key to tenant clients.
 Webhook signing secrets are encrypted with AES-256-GCM using `WEBHOOK_ENCRYPTION_KEY`; use a
 separate key from `JWT_SECRET`, keep it in a secret manager, and back it up with the database.
+To rotate it, deploy a new `WEBHOOK_ENCRYPTION_KEY` alongside
+`WEBHOOK_ENCRYPTION_KEY_PREVIOUS` set to the old current key. New secrets are encrypted with the
+current key; reads try the current key and then the previous key. Keep the previous key configured
+while any stored endpoint secret was encrypted with it; this application does not re-encrypt
+ciphertext just by reading it.
 Legacy plaintext webhook secrets are encrypted during application startup. The webhook delivery
 client resolves public addresses again for each new connection and pins the resolved addresses for
 that connection, rejects private/reserved ranges, and does not follow redirects. Deployments should
