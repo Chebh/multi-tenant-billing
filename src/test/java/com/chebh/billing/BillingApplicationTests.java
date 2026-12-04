@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Duration;
@@ -316,7 +317,8 @@ class BillingApplicationTests {
 		List<String> tenantTables = List.of(
 				"plans", "subscriptions", "subscription_items", "invoices", "invoice_lines",
 				"payment_attempts", "webhook_endpoints", "webhook_deliveries", "audit_logs",
-				"tenant_invoice_counters", "idempotency_records", "outbox_events", "usage_records");
+				"tenant_invoice_counters", "idempotency_records", "outbox_events", "usage_records",
+				"tenant_write_rate_limits");
 		for (String table : tenantTables) {
 			assertTrue(jdbc.queryForObject(
 					"SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = to_regclass(?)",
@@ -953,6 +955,46 @@ class BillingApplicationTests {
 				"SELECT count(*) FROM invoices WHERE subscription_id = ? AND subtotal_minor = 9000",
 				Integer.class, subscriptionId)));
 		assertEquals(0, withTenant(tenantId, renewalService::processDueRenewals));
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void limitsWebhookRegistrationToOneHundredWritesPerTenantPerMinute() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		UUID firstTenant = provisionTenant(
+				"rate-" + suffix.substring(0, 8), "rate-tenant-" + suffix);
+		String request = """
+				{"url":"https://8.8.8.8/webhook","events":["INVOICE_PAID"],"maxAttempts":4}
+				""";
+
+		for (int requestNumber = 0; requestNumber < 100; requestNumber++) {
+			mockMvc.perform(post("/api/v1/webhooks")
+					.with(tenantJwt(firstTenant))
+					.header("X-Tenant-ID", firstTenant)
+					.contentType("application/json")
+					.content(request))
+					.andExpect(status().isCreated());
+		}
+
+		mockMvc.perform(post("/api/v1/webhooks")
+				.with(tenantJwt(firstTenant))
+				.header("X-Tenant-ID", firstTenant)
+				.contentType("application/json")
+				.content(request))
+				.andExpect(status().isTooManyRequests())
+				.andExpect(header().exists("Retry-After"))
+				.andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+				.andExpect(jsonPath("$.status", is(429)))
+				.andExpect(jsonPath("$.code", is("RATE_LIMIT_EXCEEDED")));
+
+		UUID secondTenant = provisionTenant(
+				"rate-other-" + suffix.substring(0, 8), "rate-other-tenant-" + suffix);
+		mockMvc.perform(post("/api/v1/webhooks")
+				.with(tenantJwt(secondTenant))
+				.header("X-Tenant-ID", secondTenant)
+				.contentType("application/json")
+				.content(request))
+				.andExpect(status().isCreated());
 	}
 
 	@Test

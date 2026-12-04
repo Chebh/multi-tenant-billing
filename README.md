@@ -80,6 +80,12 @@ open invoice is past due. Each condition logs when it becomes active and can log
 clears and recurs. Payment failures emit an immediate `billing.alert payment.failure` warning.
 `BILLING_ALERTS_CRON` overrides the default one-minute evaluation schedule.
 
+## Write rate limits
+
+Subscription creation, invoice payment attempts, and webhook registration allow 100 writes per
+tenant per UTC minute. The 101st request returns `429 Too Many Requests`, problem details, and a
+`Retry-After` header; limits are shared across application instances using PostgreSQL.
+
 The initial management endpoints are:
 
 | Method | Path | Purpose |
