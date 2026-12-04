@@ -19,6 +19,7 @@ import com.chebh.billing.payment.domain.PaymentAttempt;
 import com.chebh.billing.payment.domain.PaymentStatus;
 import com.chebh.billing.payment.repository.PaymentAttemptRepository;
 import com.chebh.billing.payment.web.dto.PaymentAttemptResponse;
+import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ConflictException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
@@ -112,6 +113,24 @@ public class PaymentService {
 		PaymentAttempt attempt = simulatePayment(invoiceId, succeed);
 		PaymentAttemptResponse response = PaymentAttemptResponse.from(attempt);
 		idempotencyService.complete(key, operation, attempt.getId(), null, response);
+		return response;
+	}
+
+	@Transactional
+	public PaymentAttemptResponse retryPayment(UUID invoiceId, String idempotencyKey) {
+		String key = idempotencyService.normalizeKey(idempotencyKey);
+		if (key == null) {
+			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+					"Idempotency-Key is required for this operation");
+		}
+		String operation = "invoice_retry_payment";
+		var existing = idempotencyService.reserveOrLoad(key, operation, invoiceId.toString());
+		if (existing.isPresent()) {
+			return idempotencyService.originalResponse(existing.get(), PaymentAttemptResponse.class);
+		}
+		PaymentAttempt attempt = simulatePayment(invoiceId, paymentSimulator.scheduledPaymentSucceeds());
+		PaymentAttemptResponse response = PaymentAttemptResponse.from(attempt);
+		idempotencyService.complete(key, operation, attempt.getId(), invoiceId, response);
 		return response;
 	}
 

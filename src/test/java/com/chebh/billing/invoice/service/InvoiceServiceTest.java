@@ -22,6 +22,7 @@ import com.chebh.billing.invoice.domain.InvoiceLine;
 import com.chebh.billing.invoice.domain.InvoiceStatus;
 import com.chebh.billing.invoice.repository.InvoiceLineRepository;
 import com.chebh.billing.invoice.repository.InvoiceRepository;
+import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PlanInterval;
 import com.chebh.billing.plan.domain.PricingModel;
@@ -37,9 +38,10 @@ class InvoiceServiceTest {
 	private final InvoiceNumberService invoiceNumberService = mock(InvoiceNumberService.class);
 	private final WebhookEventPublisher webhookEventPublisher = mock(WebhookEventPublisher.class);
 	private final AuditLogService auditLogService = mock(AuditLogService.class);
+	private final IdempotencyService idempotencyService = mock(IdempotencyService.class);
 	private final InvoiceService service = new InvoiceService(
 			invoiceRepository, invoiceLineRepository, invoiceNumberService,
-			webhookEventPublisher, auditLogService);
+			webhookEventPublisher, auditLogService, idempotencyService);
 
 	@Test
 	void flatPriceDoesNotMultiplyBySubscriptionQuantity() {

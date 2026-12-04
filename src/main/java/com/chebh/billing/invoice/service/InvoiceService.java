@@ -17,11 +17,14 @@ import com.chebh.billing.invoice.domain.InvoiceLine;
 import com.chebh.billing.invoice.domain.InvoiceType;
 import com.chebh.billing.invoice.repository.InvoiceLineRepository;
 import com.chebh.billing.invoice.repository.InvoiceRepository;
+import com.chebh.billing.invoice.web.dto.InvoiceLineResponse;
+import com.chebh.billing.invoice.web.dto.InvoiceResponse;
 import com.chebh.billing.plan.domain.Plan;
 import com.chebh.billing.plan.domain.PricingModel;
 import com.chebh.billing.shared.exception.BusinessException;
 import com.chebh.billing.shared.exception.ErrorCode;
 import com.chebh.billing.shared.exception.ResourceNotFoundException;
+import com.chebh.billing.payment.service.IdempotencyService;
 import com.chebh.billing.subscription.domain.Subscription;
 import com.chebh.billing.webhook.domain.WebhookEventType;
 import com.chebh.billing.webhook.service.WebhookEventPublisher;
@@ -34,15 +37,17 @@ public class InvoiceService {
 	private final InvoiceNumberService invoiceNumberService;
 	private final WebhookEventPublisher webhookEventPublisher;
 	private final AuditLogService auditLogService;
+	private final IdempotencyService idempotencyService;
 
 	public InvoiceService(InvoiceRepository invoiceRepository, InvoiceLineRepository invoiceLineRepository,
 			InvoiceNumberService invoiceNumberService, WebhookEventPublisher webhookEventPublisher,
-			AuditLogService auditLogService) {
+			AuditLogService auditLogService, IdempotencyService idempotencyService) {
 		this.invoiceRepository = invoiceRepository;
 		this.invoiceLineRepository = invoiceLineRepository;
 		this.invoiceNumberService = invoiceNumberService;
 		this.webhookEventPublisher = webhookEventPublisher;
 		this.auditLogService = auditLogService;
+		this.idempotencyService = idempotencyService;
 	}
 
 	@Transactional
@@ -95,6 +100,30 @@ public class InvoiceService {
 	public Invoice get(UUID id) {
 		return invoiceRepository.findById(id)
 				.orElseThrow(() -> new ResourceNotFoundException(ErrorCode.INVOICE_NOT_FOUND, "Invoice not found"));
+	}
+
+	@Transactional
+	public InvoiceResponse writeOff(UUID invoiceId, String idempotencyKey) {
+		String key = idempotencyService.normalizeKey(idempotencyKey);
+		if (key == null) {
+			throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+					"Idempotency-Key is required for this operation");
+		}
+		String operation = "invoice_write_off";
+		var existing = idempotencyService.reserveOrLoad(key, operation, invoiceId.toString());
+		if (existing.isPresent()) {
+			return idempotencyService.originalResponse(existing.get(), InvoiceResponse.class);
+		}
+
+		Invoice invoice = get(invoiceId);
+		invoice.writeOff();
+		auditLogService.record("invoice.written_off", "invoice", invoiceId);
+		InvoiceResponse response = InvoiceResponse.from(invoice, invoiceLineRepository
+				.findAllByInvoiceIdOrderByCreatedAtAsc(invoiceId).stream()
+				.map(InvoiceLineResponse::from)
+				.toList());
+		idempotencyService.complete(key, operation, invoiceId, null, response);
+		return response;
 	}
 
 	@Transactional(readOnly = true)

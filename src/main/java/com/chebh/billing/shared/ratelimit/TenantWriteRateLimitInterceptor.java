@@ -19,6 +19,7 @@ public class TenantWriteRateLimitInterceptor implements HandlerInterceptor {
 	private static final List<PathPattern> RATE_LIMITED_POST_PATHS = List.of(
 			parse("/api/v1/subscriptions"),
 			parse("/api/v1/invoices/{invoiceId}/payment-attempts"),
+			parse("/api/v1/invoices/{invoiceId}/retry-payment"),
 			parse("/api/v1/webhooks"));
 
 	private final TenantWriteRateLimitService rateLimitService;

@@ -92,9 +92,9 @@ clears and recurs. Payment failures emit an immediate `billing.alert payment.fai
 
 ## Write rate limits
 
-Subscription creation, invoice payment attempts, and webhook registration allow 100 writes per
-tenant in any rolling 60-second window. The 101st request returns `429 Too Many Requests`, problem
-details, and a `Retry-After` header; limits are shared across application instances using PostgreSQL.
+Subscription creation, invoice payment attempts and retries, and webhook registration allow 100
+writes per tenant in any rolling 60-second window. The 101st request returns `429 Too Many Requests`,
+problem details, and a `Retry-After` header; limits are shared across application instances using PostgreSQL.
 
 The initial management endpoints are:
 
@@ -119,6 +119,8 @@ The initial management endpoints are:
 | `PATCH` | `/api/v1/invoices/{id}/finalize` | Finalize a draft invoice |
 | `PATCH` | `/api/v1/invoices/{id}/void` | Void a draft or open invoice |
 | `POST`, `GET` | `/api/v1/invoices/{id}/payment-attempts` | Simulate and list payment attempts; POST accepts `Idempotency-Key` |
+| `POST` | `/api/v1/invoices/{id}/write-off` | Write off a past-due invoice (`billing:admin`); requires `Idempotency-Key` |
+| `POST` | `/api/v1/invoices/{id}/retry-payment` | Retry payment using the configured simulator (`billing:admin`); requires `Idempotency-Key` |
 | `POST`, `GET` | `/api/v1/webhooks` | Register endpoints and list subscriptions (secret shown only at creation) |
 | `GET` | `/api/v1/webhooks/deliveries` | List delivery status, response, and retry details |
 | `POST` | `/api/v1/webhooks/{id}/disable` | Disable a webhook endpoint |

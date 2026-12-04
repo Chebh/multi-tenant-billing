@@ -700,6 +700,91 @@ class BillingApplicationTests {
 		assertEquals(Boolean.FALSE, transactionTemplate.execute(status -> webhookEndpointRepository.findById(endpointId).isPresent()));
 	}
 
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void adminInvoiceActionsAreAuthorizedIdempotentAndDoNotLogWebhookSecrets() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		UUID tenantId = provisionTenant(
+				"operator-" + suffix.substring(0, 8), "operator-tenant-" + suffix);
+		UUID planId = createPlan(tenantId, "OP_" + suffix.substring(0, 8).toUpperCase(),
+				"operator-plan-" + suffix);
+
+		MvcResult webhookResult = mockMvc.perform(post("/api/v1/webhooks")
+				.with(tenantJwt(tenantId))
+				.header("X-Tenant-ID", tenantId)
+				.contentType("application/json")
+				.content("""
+						{"url":"https://8.8.8.8/operator","events":["INVOICE_PAYMENT_FAILED"],"maxAttempts":4}
+						"""))
+				.andExpect(status().isCreated())
+				.andReturn();
+		String signingSecret = objectMapper.readTree(webhookResult.getResponse().getContentAsString())
+				.get("signingSecret").asText();
+
+		UUID writeOffInvoice = invoiceId(tenantId,
+				createSubscription(tenantId, planId, "operator-writeoff-sub-" + suffix));
+		UUID retryInvoice = invoiceId(tenantId,
+				createSubscription(tenantId, planId, "operator-retry-sub-" + suffix));
+		withTenant(tenantId, () -> {
+			jdbc.update("UPDATE invoices SET status = 'PAST_DUE' WHERE id IN (?, ?)",
+					writeOffInvoice, retryInvoice);
+			return null;
+		});
+
+		String writeOffKey = "operator-writeoff-" + suffix;
+		mockMvc.perform(post("/api/v1/invoices/{id}/write-off", writeOffInvoice)
+				.with(tenantJwt(tenantId))
+				.header("X-Tenant-ID", tenantId)
+				.header("Idempotency-Key", writeOffKey))
+				.andExpect(status().isForbidden());
+
+		MvcResult writeOff = mockMvc.perform(post("/api/v1/invoices/{id}/write-off", writeOffInvoice)
+				.with(adminJwt("integration-admin"))
+				.header("X-Tenant-ID", tenantId)
+				.header("Idempotency-Key", writeOffKey))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status", is("UNCOLLECTIBLE")))
+				.andReturn();
+		MvcResult writeOffReplay = mockMvc.perform(post("/api/v1/invoices/{id}/write-off", writeOffInvoice)
+				.with(adminJwt("integration-admin"))
+				.header("X-Tenant-ID", tenantId)
+				.header("Idempotency-Key", writeOffKey))
+				.andExpect(status().isOk())
+				.andReturn();
+		assertEquals(writeOff.getResponse().getContentAsString(),
+				writeOffReplay.getResponse().getContentAsString());
+		String auditDetails = withTenant(tenantId, () -> jdbc.queryForObject(
+				"SELECT COALESCE(details::text, '') FROM audit_logs "
+						+ "WHERE entity_id = ? AND action = 'invoice.written_off'",
+				String.class, writeOffInvoice));
+		assertFalse(auditDetails.contains(signingSecret));
+		assertEquals(1, withTenant(tenantId, () -> jdbc.queryForObject(
+				"SELECT count(*) FROM audit_logs WHERE entity_id = ? AND action = 'invoice.written_off'",
+				Integer.class, writeOffInvoice)));
+
+		String retryKey = "operator-retry-" + suffix;
+		MvcResult retry = mockMvc.perform(post("/api/v1/invoices/{id}/retry-payment", retryInvoice)
+				.with(adminJwt("integration-admin"))
+				.header("X-Tenant-ID", tenantId)
+				.header("Idempotency-Key", retryKey))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.status", is("SUCCEEDED")))
+				.andReturn();
+		MvcResult retryReplay = mockMvc.perform(post("/api/v1/invoices/{id}/retry-payment", retryInvoice)
+				.with(adminJwt("integration-admin"))
+				.header("X-Tenant-ID", tenantId)
+				.header("Idempotency-Key", retryKey))
+				.andExpect(status().isCreated())
+				.andReturn();
+		assertEquals(retry.getResponse().getContentAsString(),
+				retryReplay.getResponse().getContentAsString());
+		assertEquals(1, withTenant(tenantId, () -> jdbc.queryForObject(
+				"SELECT count(*) FROM payment_attempts WHERE invoice_id = ?",
+				Integer.class, retryInvoice)));
+		assertEquals("PAID", withTenant(tenantId, () -> jdbc.queryForObject(
+				"SELECT status FROM invoices WHERE id = ?", String.class, retryInvoice)));
+	}
+
 	private String signedTenantToken(UUID tenantId) throws Exception {
 		var encoder = Base64.getUrlEncoder().withoutPadding();
 		String header = encoder.encodeToString(

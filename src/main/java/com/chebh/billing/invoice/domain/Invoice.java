@@ -173,4 +173,11 @@ public class Invoice extends BaseEntity {
 			status = InvoiceStatus.PAST_DUE;
 		}
 	}
+
+	public void writeOff() {
+		if (status != InvoiceStatus.PAST_DUE) {
+			throw new ConflictException(ErrorCode.INVALID_STATE, "Only past-due invoices can be written off");
+		}
+		status = InvoiceStatus.UNCOLLECTIBLE;
+	}
 }

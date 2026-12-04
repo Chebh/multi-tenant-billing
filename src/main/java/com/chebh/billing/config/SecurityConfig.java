@@ -48,6 +48,9 @@ public class SecurityConfig {
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(authorize -> authorize
 						.requestMatchers("/actuator/health/**").permitAll()
+						.requestMatchers(HttpMethod.POST,
+								"/api/v1/invoices/*/write-off", "/api/v1/invoices/*/retry-payment")
+						.hasAuthority("SCOPE_billing:admin")
 						.requestMatchers(HttpMethod.POST, "/api/v1/tenants")
 						.hasAuthority("SCOPE_billing:admin")
 						.anyRequest().authenticated())
