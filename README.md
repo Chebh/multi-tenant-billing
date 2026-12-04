@@ -83,8 +83,8 @@ clears and recurs. Payment failures emit an immediate `billing.alert payment.fai
 ## Write rate limits
 
 Subscription creation, invoice payment attempts, and webhook registration allow 100 writes per
-tenant per UTC minute. The 101st request returns `429 Too Many Requests`, problem details, and a
-`Retry-After` header; limits are shared across application instances using PostgreSQL.
+tenant in any rolling 60-second window. The 101st request returns `429 Too Many Requests`, problem
+details, and a `Retry-After` header; limits are shared across application instances using PostgreSQL.
 
 The initial management endpoints are:
 

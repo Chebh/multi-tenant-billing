@@ -318,7 +318,7 @@ class BillingApplicationTests {
 				"plans", "subscriptions", "subscription_items", "invoices", "invoice_lines",
 				"payment_attempts", "webhook_endpoints", "webhook_deliveries", "audit_logs",
 				"tenant_invoice_counters", "idempotency_records", "outbox_events", "usage_records",
-				"tenant_write_rate_limits");
+				"tenant_write_rate_limit_events");
 		for (String table : tenantTables) {
 			assertTrue(jdbc.queryForObject(
 					"SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = to_regclass(?)",
