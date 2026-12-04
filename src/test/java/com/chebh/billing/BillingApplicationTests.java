@@ -976,11 +976,22 @@ class BillingApplicationTests {
 					.andExpect(status().isCreated());
 		}
 
-		mockMvc.perform(post("/api/v1/webhooks")
+		assertEquals(100, withTenant(firstTenant, () -> jdbc.queryForObject(
+				"SELECT count(*) FROM tenant_write_rate_limit_events WHERE tenant_id = ?",
+				Integer.class, firstTenant)), "The first 100 writes must be recorded in the rolling window");
+
+		var rejectedRequest = mockMvc.perform(post("/api/v1/webhooks")
 				.with(tenantJwt(firstTenant))
 				.header("X-Tenant-ID", firstTenant)
 				.contentType("application/json")
-				.content(request))
+				.content(request));
+		MvcResult rejectedResponse = rejectedRequest.andReturn();
+		assertEquals(429, rejectedResponse.getResponse().getStatus(),
+				"Expected the 101st write to be rate limited, but received "
+						+ rejectedResponse.getResponse().getStatus() + ": "
+						+ rejectedResponse.getResponse().getContentAsString());
+
+		rejectedRequest
 				.andExpect(status().isTooManyRequests())
 				.andExpect(header().exists("Retry-After"))
 				.andExpect(content().contentTypeCompatibleWith("application/problem+json"))
